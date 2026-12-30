@@ -3,9 +3,9 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 const THEME_ACCENT_STORAGE_KEY = "wallhaven-theme-accent";
 
 export const themeAccentOptions = [
-  { value: "ocean", label: "Ocean", color: "#2f8bff" },
-  { value: "sage", label: "Sage", color: "#3f9a77" },
-  { value: "sunset", label: "Sunset", color: "#d97757" },
+  { value: "ocean", label: "Ocean" },
+  { value: "sage", label: "Sage" },
+  { value: "sunset", label: "Sunset" },
 ] as const;
 
 export type ThemeAccent = (typeof themeAccentOptions)[number]["value"];

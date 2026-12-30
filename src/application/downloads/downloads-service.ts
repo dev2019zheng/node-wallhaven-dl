@@ -2,11 +2,13 @@ import type {
   DownloadProgressEventPayload,
   DownloadTaskStatusEventPayload,
 } from "@/infrastructure/tauri/download-events"
-import {
-  deleteDownloadTask as deleteDownloadTaskInRepository,
-  downloadWallpaper as downloadWallpaperInRepository,
-  listDownloads as listDownloadsInRepository,
-} from "@/infrastructure/tauri/download-repository"
+import { downloads as repository } from "@/infrastructure/repositories"
+
+const {
+  deleteDownloadTask: deleteDownloadTaskInRepository,
+  downloadWallpaper: downloadWallpaperInRepository,
+  listDownloads: listDownloadsInRepository,
+} = repository
 
 import type {
   DownloadListItem,
@@ -78,6 +80,8 @@ function toDownloadListItem(
 
   return {
     id: record.id,
+    ...(record.metadata && { metadata: record.metadata }),
+    ...(record.createdAt && { createdAt: record.createdAt }),
     wallpaperId: record.wallpaperId,
     ...(sourceUrl ? { sourceUrl } : {}),
     fileName: record.fileName,

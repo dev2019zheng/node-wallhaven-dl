@@ -1,3 +1,6 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
+import type { DownloadRecord } from "@/application/downloads/downloads.types"
+import { DownloadProvider, useEnqueueDownload } from "./download-provider"
 const {
   deleteDownloadTask,
   downloadWallpaper,
@@ -256,9 +259,9 @@ describe("DownloadsPage", () => {
       })
     })
 
-    expect(screen.getByText(/已加入队列 · wallhaven-queue123.jpg/i)).toBeInTheDocument()
-    expect(screen.getByText(/下载进度 · wallhaven-queue123.jpg · 25%/i)).toBeInTheDocument()
-    expect(screen.getByText(/任务完成 · wallhaven-queue123.jpg/i)).toBeInTheDocument()
+    expect(screen.getByText(/Queued · wallhaven-queue123.jpg/i)).toBeInTheDocument()
+    expect(screen.getByText(/Progress · wallhaven-queue123.jpg · 25%/i)).toBeInTheDocument()
+    expect(screen.getByText(/Completed · wallhaven-queue123.jpg/i)).toBeInTheDocument()
   })
 
   it("filters the queue when switching tabs, including queued-only tasks", async () => {
@@ -741,5 +744,31 @@ describe("DownloadsPage", () => {
 
     expect(await screen.findAllByText(/Completed/i)).not.toHaveLength(0)
     expect(screen.queryByText("Connecting...")).not.toBeInTheDocument()
+  })
+
+  it("reconciles optimistic queue entries with native updates and rolls back a rejected request", async () => {
+    vi.mocked(listDownloads).mockResolvedValue([])
+    const pending = createDeferred<DownloadRecord>()
+    const input = { wallpaperId: "optimistic", fileName: "optimistic.jpg", imageUrl: "https://example.com/optimistic.jpg" }
+    vi.mocked(downloadWallpaper).mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("Offline"))
+    function Trigger() {
+      const enqueue = useEnqueueDownload()
+      return <button onClick={() => void enqueue(input).catch(() => undefined)}>Enqueue</button>
+    }
+    render(<DownloadProvider><Trigger /><DownloadsPage /></DownloadProvider>)
+    const user = userEvent.setup()
+    await screen.findByText("Queue ready")
+    await user.click(screen.getByText("Enqueue"))
+    expect(useUiShellStore.getState().downloadSummary.activeCount).toBe(1)
+    expect(screen.getByText("optimistic.jpg")).toBeInTheDocument()
+    const task = { ...input, id: "native", relativeFilePath: "wallpapers/optimistic.jpg" }
+    act(() => statusHandler?.({ payload: { ...task, taskId: task.id, status: "running" } }))
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    expect(useUiShellStore.getState().downloadSummary.activeCount).toBe(1)
+    await act(async () => pending.resolve({ ...task, status: "succeeded" }))
+    expect(useUiShellStore.getState().downloadSummary).toEqual({ activeCount: 0, completedCount: 1, failedCount: 0 })
+    await user.click(screen.getByText("Enqueue"))
+    expect(useUiShellStore.getState().downloadSummary.activeCount).toBe(0)
+    expect(screen.getAllByRole("article")).toHaveLength(1)
   })
 })

@@ -1,3 +1,4 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
 vi.mock("@/infrastructure/tauri/settings-repository", () => ({
   loadStoredWallhavenKey: vi.fn(),
 }));

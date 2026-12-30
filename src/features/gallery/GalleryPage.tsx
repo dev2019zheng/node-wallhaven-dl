@@ -1,8 +1,10 @@
 import { convertFileSrc } from "@tauri-apps/api/core"
-import { Check, Copy, Download, ExternalLink, FolderOpen, Grid3X3, Heart, List, Search, Tag, Trash2 } from "lucide-react"
+import { Copy, Download, ExternalLink, FolderOpen, Heart, Search, Tag, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { downloadWallpaper as downloadWallpaperInService } from "@/application/downloads/downloads-service"
+import { useEnqueueDownload } from "@/features/downloads/download-provider"
+import { LocalImage } from "@/components/local-image"
+import { ViewSwitch } from "@/components/view-switch"
 import {
   deleteGalleryItem as deleteGalleryItemInService,
   loadInitialGalleryItems,
@@ -10,16 +12,13 @@ import {
   updateGalleryTags as updateGalleryTagsInService,
 } from "@/application/gallery/gallery-service"
 import type { GalleryItem, GalleryListResponse } from "@/application/gallery/gallery.types"
-import { loadSettingsPreferences } from "@/application/settings/settings-service"
+
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
 import { LoadingSkeleton } from "@/components/loading-skeleton"
 import { PageHeading } from "@/components/page-heading"
 import { Button } from "@/components/ui/button"
-import {
-  type GalleryCollectionShortcut,
-  useUiShellStore,
-} from "@/features/shell/ui-shell-store"
+import { type GalleryCollectionShortcut, useUiShellStore } from "@/features/shell/ui-shell-store"
 import { writeClipboardText } from "@/infrastructure/browser/clipboard"
 import {
   DESKTOP_RUNTIME_UNAVAILABLE_MESSAGE,
@@ -46,6 +45,8 @@ function matchesLocalQuery(item: GalleryGridItem, query: string): boolean {
     item.fileName,
     item.wallpaperId,
     item.relativeFilePath,
+    item.metadata?.resolution ?? "",
+    ...item.tags,
     item.createdAt,
     item.sourceUrl,
   ].some((value) => value.toLowerCase().includes(query))
@@ -85,10 +86,10 @@ function getGalleryCountLabel(
   }
 
   if (hasQuery) {
-    return `Showing ${visibleCount} of ${loadedCount} loaded archived wallpapers.`
+    return `${visibleCount} of ${loadedCount} loaded`
   }
 
-  return `Showing ${loadedCount} of ${gallery.total} archived wallpapers.`
+  return `${loadedCount} of ${gallery.total} wallpapers`
 }
 
 function getDetailTags(item: GalleryGridItem | null): string[] {
@@ -97,11 +98,7 @@ function getDetailTags(item: GalleryGridItem | null): string[] {
   }
 
   return Array.from(
-    new Set([
-      item.purity?.toUpperCase() ?? "SFW",
-      ...(item.category ? [item.category] : []),
-      ...item.tags,
-    ]),
+    new Set([item.purity?.toUpperCase() ?? "SFW", ...(item.category ? [item.category] : []), ...item.tags]),
   )
 }
 
@@ -125,7 +122,10 @@ function getFileExtension(fileName: string): string | null {
     return null
   }
 
-  const extension = fileName.slice(separatorIndex + 1).trim().toLowerCase()
+  const extension = fileName
+    .slice(separatorIndex + 1)
+    .trim()
+    .toLowerCase()
 
   return extension ? extension : null
 }
@@ -153,6 +153,7 @@ function matchesTermBucket(item: GalleryGridItem, terms: string[]): boolean {
   const searchableText = [
     item.fileName,
     item.relativeFilePath,
+    item.metadata?.resolution ?? "",
     item.sourceUrl,
     item.category ?? "",
     item.purity ?? "",
@@ -164,7 +165,10 @@ function matchesTermBucket(item: GalleryGridItem, terms: string[]): boolean {
   return terms.some((term) => searchableText.includes(term))
 }
 
-function matchesCollectionShortcut(item: GalleryGridItem, shortcut: GalleryCollectionShortcut | null): boolean {
+function matchesCollectionShortcut(
+  item: GalleryGridItem,
+  shortcut: GalleryCollectionShortcut | null,
+): boolean {
   if (!shortcut) {
     return true
   }
@@ -230,30 +234,39 @@ function isInImportGroup(createdAt: string, group: string | null, now = new Date
   }
 }
 
-export function GalleryPage() {
+export function GalleryPage({ active }: { active?: boolean }) {
+  const downloadWallpaperInService = useEnqueueDownload()
+  const revision = useUiShellStore((s) => (active === false ? null : s.archiveRevision))
+  const [retry, setRetry] = useState(0)
+  const [sort, setSort] = useState("archive")
+  const loadedRevision = useRef<number | null>(null)
+  const detail = useRef<HTMLElement>(null)
   const [gallery, setGallery] = useState<GalleryListResponse | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [localQuery, setLocalQuery] = useState("")
   const [activeChip, setActiveChip] = useState<(typeof filterChips)[number]>("SFW")
-  const [activeCollectionShortcut, setActiveCollectionShortcut] = useState<GalleryCollectionShortcut | null>(null)
+  const [activeCollectionShortcut, setActiveCollectionShortcut] = useState<GalleryCollectionShortcut | null>(
+    null,
+  )
   const [activeImportGroup, setActiveImportGroup] = useState<ImportGroupLabel | null>(null)
   const [selectedWallpaperId, setSelectedWallpaperId] = useState<string | null>(null)
   const [focusedTagWallpaperId, setFocusedTagWallpaperId] = useState<string | null>(null)
   const [tagDraft, setTagDraft] = useState("")
   const [tagDraftWallpaperId, setTagDraftWallpaperId] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<string | null>(null)
-  const [confirmBeforeDelete, setConfirmBeforeDelete] = useState(true)
   const tagInputRef = useRef<HTMLInputElement | null>(null)
   const galleryView = useUiShellStore((state) => state.galleryView)
   const galleryCollectionRequest = useUiShellStore((state) => state.galleryCollectionRequest)
-  const setActiveGalleryCollectionShortcut = useUiShellStore((state) => state.setActiveGalleryCollectionShortcut)
-  const setGalleryView = useUiShellStore((state) => state.setGalleryView)
+  const setActiveGalleryCollectionShortcut = useUiShellStore(
+    (state) => state.setActiveGalleryCollectionShortcut,
+  )
   const enqueueToast = useUiShellStore((state) => state.enqueueToast)
   const setConfirm = useUiShellStore((state) => state.setConfirm)
   const canUseNativeShell = isNativeShellAvailable()
 
   useEffect(() => {
+    if (revision === null || loadedRevision.current === revision) return
     let isActive = true
 
     const start = async () => {
@@ -265,6 +278,7 @@ export function GalleryPage() {
           return
         }
 
+        loadedRevision.current = revision
         setGallery(response)
         setLoadError(null)
       } catch (error) {
@@ -281,20 +295,10 @@ export function GalleryPage() {
     }
 
     void start()
-    void loadSettingsPreferences()
-      .then((preferences) => {
-        if (isActive) {
-          setConfirmBeforeDelete(preferences.confirmBeforeDelete)
-        }
-      })
-      .catch(() => {
-        // Keep the safe default when preferences fail to load.
-      })
-
     return () => {
       isActive = false
     }
-  }, [])
+  }, [retry, revision])
 
   useEffect(() => {
     if (!galleryCollectionRequest) {
@@ -303,6 +307,7 @@ export function GalleryPage() {
 
     const chip = collectionChipByShortcut[galleryCollectionRequest.label]
     setActiveChip(chip ?? "All")
+    document.getElementById("gallery-archive")?.closest("main")?.scrollTo?.(0, 0)
     setActiveCollectionShortcut(chip ? null : galleryCollectionRequest.label)
     setActiveImportGroup(null)
     setLocalQuery("")
@@ -321,7 +326,7 @@ export function GalleryPage() {
     () =>
       gallery?.items.map((item) => ({
         ...item,
-        assetUrl: convertFileSrc(item.absolutePath),
+        assetUrl: item.absolutePath ? convertFileSrc(item.absolutePath) : item.sourceUrl,
       })) ?? [],
     [gallery],
   )
@@ -332,34 +337,43 @@ export function GalleryPage() {
   const normalizedLocalQuery = useMemo(() => localQuery.trim().toLowerCase(), [localQuery])
   const filteredGalleryItems = useMemo(
     () =>
-      galleryItems.filter((item) => {
-        if (!matchesLocalQuery(item, normalizedLocalQuery)) {
-          return false
-        }
+      galleryItems
+        .filter((item) => {
+          if (!matchesLocalQuery(item, normalizedLocalQuery)) {
+            return false
+          }
 
-        if (activeChip === "Favorites") {
-          return item.isFavorite
-        }
+          if (activeChip === "Favorites") {
+            return item.isFavorite
+          }
 
-        if (activeChip === "SFW" || activeChip === "Sketchy" || activeChip === "NSFW") {
-          return item.purity === activeChip.toLowerCase()
-        }
+          if (activeChip === "SFW" || activeChip === "Sketchy" || activeChip === "NSFW") {
+            return item.purity === activeChip.toLowerCase()
+          }
 
-        if (activeChip === "Anime") {
-          return item.category === "anime" || item.fileName.toLowerCase().includes("anime")
-        }
+          if (activeChip === "Anime") {
+            return item.category === "anime" || item.fileName.toLowerCase().includes("anime")
+          }
 
-        if (!matchesCollectionShortcut(item, activeCollectionShortcut)) {
-          return false
-        }
+          if (!matchesCollectionShortcut(item, activeCollectionShortcut)) {
+            return false
+          }
 
-        if (!isInImportGroup(item.createdAt, activeImportGroup)) {
-          return false
-        }
+          if (!isInImportGroup(item.createdAt, activeImportGroup)) {
+            return false
+          }
 
-        return true
-      }),
-    [activeChip, activeCollectionShortcut, activeImportGroup, galleryItems, normalizedLocalQuery],
+          return true
+        })
+        .sort((a, b) => {
+          if (sort === "archive") return 0
+          if (sort === "name") return a.fileName.localeCompare(b.fileName)
+          if (sort === "favorites") return Number(b.isFavorite) - Number(a.isFavorite)
+          return sort === "oldest"
+            ? a.createdAt.localeCompare(b.createdAt)
+            : b.createdAt.localeCompare(a.createdAt)
+        }),
+    [activeChip, activeCollectionShortcut, activeImportGroup, galleryItems, normalizedLocalQuery, sort],
   )
 
   const selectedItem = useMemo(
@@ -399,8 +413,8 @@ export function GalleryPage() {
     () =>
       Boolean(
         selectedItem &&
-          tagDraftWallpaperId === selectedItem.wallpaperId &&
-          !areTagsEqual(parsedTagDraft, selectedItem.tags),
+        tagDraftWallpaperId === selectedItem.wallpaperId &&
+        !areTagsEqual(parsedTagDraft, selectedItem.tags),
       ),
     [parsedTagDraft, selectedItem, tagDraftWallpaperId],
   )
@@ -413,6 +427,7 @@ export function GalleryPage() {
   }, [galleryItems])
 
   useEffect(() => {
+    if (selectedItem && tagDraftWallpaperId === selectedItem.wallpaperId && hasTagDraftChanges) return
     setTagDraft(selectedItem?.tags.join(", ") ?? "")
     setTagDraftWallpaperId(selectedItem?.wallpaperId ?? null)
   }, [selectedItem?.wallpaperId, selectedItem?.tags])
@@ -454,7 +469,9 @@ export function GalleryPage() {
         total: Math.max(0, currentGallery.total - (nextItems.length === currentGallery.items.length ? 0 : 1)),
       }
     })
-    setSelectedWallpaperId((currentWallpaperId) => (currentWallpaperId === wallpaperId ? null : currentWallpaperId))
+    setSelectedWallpaperId((currentWallpaperId) =>
+      currentWallpaperId === wallpaperId ? null : currentWallpaperId,
+    )
   }
 
   const showToast = (title: string, description: string, tone: "success" | "error" | "info" = "success") => {
@@ -475,11 +492,9 @@ export function GalleryPage() {
         wallpaperId: item.wallpaperId,
         isFavorite,
       })
-      updateGalleryItem(updatedItem)
-      showToast(
-        isFavorite ? "Added to favorites" : "Removed from favorites",
-        item.fileName,
-      )
+      if (!isFavorite && updatedItem.downloaded === false) removeGalleryItem(item.wallpaperId)
+      else updateGalleryItem(updatedItem)
+      showToast(isFavorite ? "Added to favorites" : "Removed from favorites", item.fileName)
     } catch (error) {
       showToast("Favorite failed", getErrorMessage(error, "Unable to update favorite."), "error")
     } finally {
@@ -511,8 +526,8 @@ export function GalleryPage() {
 
   const handleCopyPath = async (item: GalleryGridItem) => {
     try {
-      await writeClipboardText(item.absolutePath)
-      showToast("Path copied", item.absolutePath)
+      await writeClipboardText(item.absolutePath || item.sourceUrl)
+      showToast(item.absolutePath ? "Path copied" : "Link copied", item.absolutePath || item.sourceUrl)
     } catch (error) {
       showToast("Copy failed", getErrorMessage(error, "Clipboard is unavailable."), "error")
     }
@@ -520,16 +535,19 @@ export function GalleryPage() {
 
   const handleDownloadAgain = async (item: GalleryGridItem) => {
     setPendingAction(`download:${item.wallpaperId}`)
+    showToast("Download queued", item.fileName, "info")
 
     try {
-      await downloadWallpaperInService({
+      const task = await downloadWallpaperInService({
         wallpaperId: item.wallpaperId,
         imageUrl: getGalleryDownloadImageUrl(item),
+        ...(item.metadata && { metadata: item.metadata }),
         fileName: item.fileName,
         purity: item.purity ?? undefined,
         category: item.category ?? undefined,
       })
-      showToast("Download queued", item.fileName)
+      if (task.status === "succeeded") showToast("Download complete", item.fileName)
+      if (task.status === "skipped_existing") showToast("Already saved", item.fileName, "info")
     } catch (error) {
       showToast("Download failed", getErrorMessage(error, "Unable to queue download."), "error")
     } finally {
@@ -569,364 +587,266 @@ export function GalleryPage() {
   }
 
   const handleDeleteItem = (item: GalleryGridItem) => {
-    if (!confirmBeforeDelete) {
-      void deleteItem(item)
-      return
-    }
-
     setConfirm({
       title: "Delete wallpaper?",
-      description: `This removes ${item.fileName} from disk and the local gallery archive.`,
+      description: item.absolutePath ? `This removes ${item.fileName} from disk and the local gallery archive.` : `仅从图库移除 ${item.fileName}，已保存的文件不受影响。`,
       confirmLabel: "Delete wallpaper",
       onConfirm: () => {
         void deleteItem(item)
       },
     })
   }
-  const headingBadge = isLoading && !gallery
-    ? { label: "Loading archive", tone: "info" as const }
-    : loadError
-      ? { label: "Archive unavailable", tone: "error" as const }
-      : galleryItems.length > 0
-        ? { label: "Archive loaded", tone: "success" as const }
-        : { label: "Archive empty", tone: "info" as const }
+  const headingBadge =
+    isLoading && !gallery
+      ? { label: "Loading archive", tone: "info" as const }
+      : loadError
+        ? { label: "Archive unavailable", tone: "error" as const }
+        : galleryItems.length > 0
+          ? { label: "Archive loaded", tone: "success" as const }
+          : { label: "Archive empty", tone: "info" as const }
+
+  const resetFilters = () => {
+    setActiveChip("All")
+    setActiveCollectionShortcut(null)
+    setActiveImportGroup(null)
+    setLocalQuery("")
+  }
 
   return (
-    <section className="space-y-6">
-      <PageHeading
-        badge={headingBadge.label}
-        badgeTone={headingBadge.tone}
-        description="Browse archived local wallpapers."
-        eyebrow="Local wallpaper library"
-        title="Gallery"
-      />
-
-      <section aria-label="Gallery archive" className="space-y-6">
-        <div className="wh-dense-bento grid grid-cols-1 items-center gap-3 md:grid-cols-[minmax(240px,1fr)_repeat(2,minmax(88px,1fr))] xl:grid-cols-[minmax(360px,1fr)_repeat(5,116px)_164px] xl:gap-4">
-          <label className="relative block md:col-span-3 xl:col-span-1">
-            <Search className="pointer-events-none absolute left-5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              aria-label="Search local gallery"
-              autoComplete="off"
-              className="wh-control h-[42px] w-full pl-12 pr-4 text-[13px]"
-              disabled={isLoading && !gallery}
-              onChange={(event) => {
-                setLocalQuery(event.currentTarget.value)
-                setActiveCollectionShortcut(null)
-                setActiveImportGroup(null)
-              }}
-              placeholder="Search local library"
-              type="search"
-              value={localQuery}
-            />
-          </label>
-
-          {filterChips.map((chip) => (
+    <section className="space-y-4" id="gallery-archive" aria-label="Gallery archive">
+      <PageHeading badge={headingBadge.label} badgeTone={headingBadge.tone} title="Gallery">
+        {active === undefined && <ViewSwitch gallery />}
+        <select
+          aria-label="Sort gallery"
+          className="wh-control w-auto"
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+        >
+          <option value="archive">Archive order</option>
+          <option value="recent">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="name">File name</option>
+          <option value="favorites">Favorites first</option>
+        </select>
+      </PageHeading>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-0 flex-[1_1_240px]">
+          <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+          <input
+            aria-label="Search local gallery"
+            className="wh-control pl-10"
+            type="search"
+            value={localQuery}
+            placeholder="Search files and tags"
+            onChange={(e) => setLocalQuery(e.target.value)}
+          />
+        </label>
+        {filterChips.map((chip) => (
+          <button
+            className="wh-chip"
+            key={chip}
+            aria-pressed={activeChip === chip && !activeCollectionShortcut && !activeImportGroup}
+            onClick={() => {
+              setActiveChip(chip)
+              setActiveCollectionShortcut(null)
+              setActiveImportGroup(null)
+            }}
+          >
+            {chip}
+          </button>
+        ))}
+      </div>
+      {loadError && <ErrorState message={loadError} onRetry={() => setRetry((n) => n + 1)} />}
+      {isLoading && !gallery && <LoadingSkeleton grid label="Loading archived wallpapers..." />}
+      {!loadError && galleryCountLabel && (
+        <div className="wh-timeline flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="mr-auto">{galleryCountLabel}</span>
+          {activeCollectionShortcut && (
+            <button className="wh-chip" onClick={resetFilters}>
+              {activeCollectionShortcut} ×
+            </button>
+          )}
+          {timelineGroups.map(({ label, count }) => (
             <button
-              aria-pressed={activeChip === chip}
-              className={
-                activeChip === chip
-                  ? "wh-selected-surface h-[42px] rounded-full border px-4 text-[13px] font-semibold text-foreground"
-                  : "h-[42px] rounded-full border border-border bg-[var(--surface-deep)] px-4 text-[13px] font-semibold text-muted-foreground transition-[border-color,color,transform] duration-300 ease-out hover:-translate-y-0.5 hover:border-border-strong hover:text-foreground"
-              }
-              key={chip}
+              className="wh-chip"
+              key={label}
+              disabled={!count}
+              aria-label={`Open group ${label} · ${count}`}
+              aria-pressed={activeImportGroup === label}
               onClick={() => {
-                setActiveChip(chip)
-                setActiveCollectionShortcut(null)
-                setActiveImportGroup(null)
+                resetFilters()
+                setActiveImportGroup(activeImportGroup === label ? null : label)
+                setSelectedWallpaperId(null)
               }}
-              type="button"
             >
-              {chip}
+              {label} · {count}
             </button>
           ))}
-
-          <div aria-label="Gallery view" className="wh-control grid h-[42px] grid-cols-2 items-center overflow-hidden p-0" role="group">
-            <button
-              aria-pressed={galleryView === "grid"}
-              className={
-                galleryView === "grid"
-                  ? "wh-selected-surface flex h-full items-center justify-center gap-2 px-3 text-[13px] font-semibold text-foreground"
-                  : "flex h-full items-center justify-center gap-2 px-3 text-[13px] font-semibold text-muted-foreground transition hover:text-foreground"
-              }
-              onClick={() => setGalleryView("grid")}
-              type="button"
-            >
-              <Grid3X3 className="h-4 w-4" />
-              Grid
-            </button>
-            <button
-              aria-label="List view"
-              aria-pressed={galleryView === "list"}
-              className={
-                galleryView === "list"
-                  ? "wh-selected-surface flex h-full items-center justify-center border-l border-border text-foreground"
-                  : "flex h-full items-center justify-center border-l border-border text-muted-foreground transition hover:text-foreground"
-              }
-              onClick={() => setGalleryView("list")}
-              type="button"
-            >
-              <List className="h-4 w-4" />
-            </button>
-          </div>
         </div>
-
-        {loadError ? <ErrorState message={loadError} /> : null}
-
-        {isLoading && !gallery ? <LoadingSkeleton label="Loading archived wallpapers..." /> : null}
-
-        {!loadError && galleryCountLabel ? (
-          <div className="wh-soft-success flex h-[54px] items-center justify-between rounded-[16px] px-6">
-            <p className="text-[15px] font-semibold">{galleryCountLabel}</p>
-            <button
-              className="max-w-[420px] truncate text-[12px] font-semibold text-muted-foreground transition hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:text-muted-foreground"
-              disabled={!selectedItem || pendingAction === `reveal:${selectedItem.wallpaperId}` || !canUseNativeShell}
-              onClick={() => {
-                if (selectedItem) {
-                  void handleRevealItem(selectedItem)
-                }
-              }}
-              type="button"
-            >
-              {galleryPathLabel}
-            </button>
-          </div>
-        ) : null}
-
-        {!loadError && !isLoading && galleryItems.length === 0 ? (
-          <EmptyState
-            description="Download one from Search to build the local gallery."
-            title="No archived wallpapers yet."
+      )}
+      {!loadError && !isLoading && !galleryItems.length && (
+        <EmptyState
+          title="No archived wallpapers yet."
+          action={
+            <a className="text-primary" href="#/search">
+              Download wallpapers from Search
+            </a>
+          }
+        />
+      )}
+      {!loadError && !isLoading && galleryItems.length > 0 && !filteredGalleryItems.length && (
+        <EmptyState
+          title="No archived wallpapers matched the current local search."
+          action={
+            <Button variant="outline" onClick={resetFilters}>
+              Show all wallpapers
+            </Button>
+          }
+        />
+      )}
+      {!loadError && selectedItem && (
+        <div className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_288px]">
+          <GalleryGrid
+            items={filteredGalleryItems}
+            view={galleryView}
+            selectedWallpaperId={selectedWallpaperId}
+            disabled={pendingAction !== null}
+            onToggleFavorite={handleToggleFavorite}
+            onDownload={handleDownloadAgain}
+            onSelect={(item) => setSelectedWallpaperId(item.wallpaperId)}
+            onDetails={(item) => {
+              setSelectedWallpaperId(item.wallpaperId)
+              detail.current?.scrollIntoView?.({ block: "nearest" })
+            }}
+            onTag={(item) => {
+              setSelectedWallpaperId(item.wallpaperId)
+              setFocusedTagWallpaperId(item.wallpaperId)
+            }}
           />
-        ) : null}
-
-        {!loadError && !isLoading && galleryItems.length > 0 && filteredGalleryItems.length === 0 ? (
-          <EmptyState title="No archived wallpapers matched the current local search." />
-        ) : null}
-
-        {!loadError && filteredGalleryItems.length > 0 ? (
-          <div className="wh-dense-bento grid grid-cols-1 items-start gap-6 min-[1280px]:grid-cols-[minmax(0,1fr)_360px] min-[1500px]:grid-cols-[minmax(0,1fr)_428px]">
-            <div className="space-y-9">
-              <GalleryGrid
-                items={filteredGalleryItems}
-                onTag={(item) => {
-                  setSelectedWallpaperId(item.wallpaperId)
-                  setTagDraft(item.tags.join(", "))
-                  setTagDraftWallpaperId(item.wallpaperId)
-                  setFocusedTagWallpaperId(item.wallpaperId)
-                }}
-                onSelect={(item) => setSelectedWallpaperId(item.wallpaperId)}
-                onToggleFavorite={(item) => {
-                  void handleToggleFavorite(item)
-                }}
-                selectedWallpaperId={selectedItem?.wallpaperId ?? null}
-                view={galleryView}
-              />
-
-              <section className="app-panel h-[252px] p-6">
-                <h3 className="text-[20px] font-semibold leading-7 text-foreground">Timeline</h3>
-                <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-[1fr_240px] min-[1400px]:grid-cols-[1fr_296px]">
-                  <div className="space-y-5">
-                    {timelineGroups.map(({ label, count }) => (
-                      <div className="grid grid-cols-[18px_1fr_120px] items-center gap-4" key={label}>
-                        <span className={activeImportGroup === label ? "h-3 w-3 rounded-full bg-primary" : "h-3 w-3 rounded-full bg-[var(--timeline-dot-muted)]"} />
-                        <span className="text-[14px] font-semibold text-foreground">{label}</span>
-                        <span className="text-[13px] font-medium text-muted-foreground">{count} imported</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="space-y-3">
-                    {timelineGroups.map(({ label, count }) => {
-                      const isActiveTimelineGroup = activeImportGroup === label
-
-                      return (
-                        <Button
-                          aria-label={`Open group ${label}`}
-                          aria-pressed={isActiveTimelineGroup}
-                          className={
-                            isActiveTimelineGroup
-                              ? "wh-selected-surface h-10 w-full justify-start rounded-[14px] text-foreground"
-                              : "h-10 w-full justify-start rounded-[14px]"
-                          }
-                          disabled={count === 0}
-                          key={label}
-                          onClick={() => {
-                            setActiveChip("All")
-                            setActiveCollectionShortcut(null)
-                            setActiveImportGroup(label)
-                            setLocalQuery("")
-                            setSelectedWallpaperId(null)
-                          }}
-                          type="button"
-                          variant="outline"
-                        >
-                          Open {label}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </section>
+          <aside
+            ref={detail}
+            aria-label="Wallpaper detail"
+            className="app-panel wh-detail min-w-0 space-y-4 p-4 xl:sticky xl:top-0"
+          >
+            <LocalImage
+              alt={`Selected wallpaper ${selectedItem.wallpaperId}`}
+              className="wh-thumbnail max-h-48 w-full object-cover"
+              src={selectedItem.metadata?.thumbnailUrl ?? selectedItem.assetUrl}
+            />
+            <div className="space-y-1">
+              <h2 title={selectedItem.fileName} className="truncate font-medium">
+                {selectedItem.fileName}
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Local asset · {(selectedItem.purity ?? "sfw").toUpperCase()} ·{" "}
+                {selectedItem.category ?? "general"}
+              </p>
+              <p className="truncate text-xs" title={selectedItem.metadata?.resolution ?? selectedItem.relativeFilePath}>
+                {selectedItem.metadata?.resolution ?? selectedItem.relativeFilePath}
+              </p>
+              <button
+                title={selectedItem.absolutePath}
+                className="max-w-full truncate text-xs text-primary"
+                disabled={!canUseNativeShell || !!pendingAction}
+                onClick={() => handleRevealItem(selectedItem)}
+              >
+                {selectedItem.absolutePath ? galleryPathLabel : "浏览器本地图库"}
+              </button>
             </div>
-
-            <aside aria-label="Wallpaper detail" className="app-panel min-h-[570px] p-6">
-              {selectedItem ? (
-                <div className="space-y-6">
-                  <h3 className="text-[20px] font-semibold leading-7 text-foreground">Wallpaper Detail</h3>
-                  <div className="h-[210px] overflow-hidden rounded-[16px] border border-border bg-[var(--surface-deep)]">
-                    <img
-                      alt={`Selected wallpaper ${selectedItem.wallpaperId}`}
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                      src={selectedItem.assetUrl}
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <h4 className="truncate text-[18px] font-semibold text-foreground">{selectedItem.fileName}</h4>
-                    <p className="text-[13px] font-medium text-muted-foreground">
-                      Local asset · {(selectedItem.purity ?? "sfw").toUpperCase()} · {selectedItem.category ?? "general"}
-                    </p>
-                    <p className="truncate text-[12px] text-muted-foreground">{selectedItem.relativeFilePath}</p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {selectedTags.map((tag) => (
-                      <span className="rounded-full border border-border bg-[var(--surface-deep)] px-4 py-2 text-[12px] font-semibold text-muted-foreground" key={tag}>
-                        {tag}
-                      </span>
-                    ))}
-                    {selectedItem.isFavorite ? (
-                      <span className="rounded-full border border-primary/60 bg-primary/20 px-4 py-2 text-[12px] font-semibold text-foreground">Favorite</span>
-                    ) : null}
-                  </div>
-
-                  <div className="space-y-3">
-                    <Button
-                      className="h-12 w-full rounded-[14px]"
-                      disabled={pendingAction === `download:${selectedItem.wallpaperId}`}
-                      onClick={() => {
-                        void handleDownloadAgain(selectedItem)
-                      }}
-                      type="button"
-                    >
-                      <Download className="h-4 w-4" />
-                      {pendingAction === `download:${selectedItem.wallpaperId}` ? "Queueing" : "Download"}
-                    </Button>
-                    <a
-                      className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-[14px] border border-border bg-[var(--surface-deep)] px-4 py-2 text-[13px] font-semibold transition-colors hover:border-border-strong hover:bg-[var(--surface-hover)]"
-                      href={selectedItem.sourceUrl}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                      Open source
-                    </a>
-                    <Button
-                      className="h-12 w-full rounded-[14px]"
-                      disabled={pendingAction === `favorite:${selectedItem.wallpaperId}`}
-                      onClick={() => {
-                        void handleToggleFavorite(selectedItem)
-                      }}
-                      type="button"
-                      variant="outline"
-                    >
-                      <Heart className={selectedItem.isFavorite ? "h-4 w-4 fill-current text-rose-300" : "h-4 w-4"} />
-                      {selectedItem.isFavorite ? "Unfavorite" : "Favorite"}
-                    </Button>
-                    <Button
-                      className="h-12 w-full rounded-[14px]"
-                      onClick={() => {
-                        void handleCopyPath(selectedItem)
-                      }}
-                      type="button"
-                      variant="outline"
-                    >
-                      <Copy className="h-4 w-4" />
-                      Copy path
-                    </Button>
-                  </div>
-
-                  <div className="rounded-[16px] border border-border bg-[var(--surface-deep)] p-3">
-                    <label className="text-[12px] font-semibold uppercase tracking-[0.14em] text-muted-foreground" htmlFor="gallery-tags">
-                      Tags
-                    </label>
-                    <input
-                      aria-label="Edit gallery tags"
-                      autoComplete="off"
-                      className="wh-control mt-3 h-10 w-full px-4 text-[13px]"
-                      id="gallery-tags"
-                      onChange={(event) => {
-                        setTagDraft(event.currentTarget.value)
-                        setTagDraftWallpaperId(selectedItem.wallpaperId)
-                      }}
-                      placeholder="nature, ultrawide, OLED"
-                      ref={tagInputRef}
-                      value={tagDraft}
-                    />
-                    <Button
-                      className="mt-3 h-10 w-full rounded-[14px]"
-                      disabled={pendingAction === `tags:${selectedItem.wallpaperId}` || !hasTagDraftChanges}
-                      onClick={() => {
-                        void handleSaveTags(selectedItem)
-                      }}
-                      type="button"
-                      variant="ghost"
-                    >
-                      <Tag className="h-4 w-4" />
-                      {pendingAction === `tags:${selectedItem.wallpaperId}` ? "Saving tags" : "Save tags"}
-                    </Button>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <Button
-                      className="h-10 rounded-[14px]"
-                      disabled={pendingAction === `reveal:${selectedItem.wallpaperId}` || !canUseNativeShell}
-                      onClick={() => {
-                        void handleRevealItem(selectedItem)
-                      }}
-                      type="button"
-                      variant="ghost"
-                    >
-                      <FolderOpen className="h-4 w-4" />
-                      {pendingAction === `reveal:${selectedItem.wallpaperId}` ? "Revealing" : "Reveal"}
-                    </Button>
-                    <Button
-                      className="h-10 rounded-[14px]"
-                      disabled={pendingAction === `delete:${selectedItem.wallpaperId}`}
-                      onClick={() => {
-                        handleDeleteItem(selectedItem)
-                      }}
-                      type="button"
-                      variant="ghost"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      {pendingAction === `delete:${selectedItem.wallpaperId}` ? "Deleting" : "Delete"}
-                    </Button>
-                  </div>
-                  {!canUseNativeShell ? (
-                    <p className="text-[12px] leading-5 text-muted-foreground">
-                      Revealing local files is available in the desktop app.
-                    </p>
-                  ) : null}
-                </div>
-              ) : (
-                <EmptyState
-                  description="Select a local wallpaper to inspect file details and actions."
-                  title="No wallpaper selected."
-                />
-              )}
-            </aside>
-          </div>
-        ) : null}
-
-        <div className="sr-only">
-          <Grid3X3 />
-          <Check />
-          <span>Page {gallery?.page ?? 1}</span>
-          <span>Page size {gallery?.pageSize ?? 60}</span>
+            <div className="flex flex-wrap gap-2">
+              {selectedTags.map((tag) => (
+                <span
+                  className="max-w-full truncate rounded-md bg-card px-2 py-1 text-xs"
+                  key={tag}
+                  title={tag}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={!!pendingAction} onClick={() => handleDownloadAgain(selectedItem)}>
+                <Download />
+                Download
+              </Button>
+              <Button
+                disabled={!!pendingAction}
+                variant="outline"
+                onClick={() => handleToggleFavorite(selectedItem)}
+              >
+                <Heart className={selectedItem.isFavorite ? "fill-current" : ""} />
+                {selectedItem.isFavorite ? "Unfavorite" : "Favorite"}
+              </Button>
+            </div>
+            <form
+              className="space-y-2 border-y py-3"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (!pendingAction && hasTagDraftChanges) void handleSaveTags(selectedItem)
+              }}
+            >
+              <label className="text-xs text-muted-foreground" htmlFor="gallery-tags">
+                Tags
+              </label>
+              <input
+                aria-label="Edit gallery tags"
+                className="wh-control"
+                id="gallery-tags"
+                ref={tagInputRef}
+                placeholder="Comma-separated tags"
+                value={tagDraft}
+                onChange={(e) => {
+                  setTagDraft(e.target.value)
+                  setTagDraftWallpaperId(selectedItem.wallpaperId)
+                }}
+              />
+              <Button
+                variant="outline"
+                type="submit"
+                size="sm"
+                disabled={!!pendingAction || !hasTagDraftChanges}
+              >
+                <Tag />
+                Save tags
+              </Button>
+            </form>
+            <div className="flex flex-wrap gap-1">
+              <a className="wh-chip" target="_blank" rel="noreferrer" href={selectedItem.sourceUrl}>
+                <ExternalLink />
+                Open source
+              </a>
+              <Button variant="ghost" size="sm" onClick={() => handleCopyPath(selectedItem)}>
+                <Copy />
+                {selectedItem.absolutePath ? "Copy path" : "Copy link"}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!!pendingAction || !canUseNativeShell}
+                onClick={() => handleRevealItem(selectedItem)}
+              >
+                <FolderOpen />
+                Reveal
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!!pendingAction}
+                className="text-destructive"
+                onClick={() => handleDeleteItem(selectedItem)}
+              >
+                <Trash2 />
+                Delete
+              </Button>
+            </div>
+            {!canUseNativeShell && (
+              <p className="text-xs text-muted-foreground">
+                Revealing local files is available in the desktop app.
+              </p>
+            )}
+          </aside>
         </div>
-      </section>
+      )}
     </section>
   )
 }

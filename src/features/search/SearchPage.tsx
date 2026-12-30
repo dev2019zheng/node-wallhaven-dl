@@ -1,15 +1,16 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Copy, Download, Loader2, Search as SearchIcon, SlidersHorizontal, X } from "lucide-react";
+import { Copy, Download, Search as SearchIcon, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-import { downloadWallpaper as downloadWallpaperInService } from "@/application/downloads/downloads-service";
+import { createPortal } from "react-dom";
+import { useEnqueueDownload } from "@/features/downloads/download-provider";
+import { setGalleryFavorite } from "@/application/gallery/gallery-service";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
+import { SearchFilters } from "./components/SearchFilters";
 import { searchWallpapers as searchWallpapersInService } from "@/application/search/search-service";
-import type {
-  SearchWallpaper,
-  SearchWallpapersResponse,
-} from "@/application/search/search.types";
+import type { SearchWallpaper, SearchWallpapersResponse } from "@/application/search/search.types";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorState } from "@/components/error-state";
 import { PageHeading } from "@/components/page-heading";
@@ -18,10 +19,12 @@ import { useUiShellStore } from "@/features/shell/ui-shell-store";
 import { writeClipboardText } from "@/infrastructure/browser/clipboard";
 import {
   VALID_TOPLIST_RANGES,
+  SEARCH_SORTINGS,
   type WallhavenPurityFilter,
-  type WallhavenQueryFilters,
+  type SearchQuery,
 } from "@/domain/wallhaven/models";
 
+import { searchOptions } from "@/infrastructure/repositories";
 import { WallpaperGrid } from "./components/WallpaperGrid";
 import {
   getSearchPageSessionSnapshot,
@@ -34,17 +37,24 @@ const BULK_DOWNLOAD_CONCURRENCY = 4;
 const searchSchema = z.object({
   category: z.enum(["all", "general", "anime", "people", "ga", "gp"]),
   purityPreset: z.enum(["sfw", "sketchy", "nsfw", "ws", "wn", "sn", "all"]),
-  sorting: z.enum(["date_added", "toplist"]),
+  sorting: z.enum(SEARCH_SORTINGS),
+  colors: z.string().optional(),
   topRange: z.enum(VALID_TOPLIST_RANGES),
   resolution: z.enum(["all", "1920x1080", "2560x1440", "3840x2160"]),
   aspectRatio: z.enum(["all", "16x9", "16x10", "21x9", "4x3", "portrait"]),
   q: z.string().max(200, "Query is unexpectedly long."),
-  page: z.number().int().min(1, "Page must be at least 1."),
-  pagesToDownload: z.number().int().min(1, "Pages to download must be at least 1."),
+  page: z
+    .number({ error: "Enter a start page." })
+    .int("Enter a whole page number.")
+    .min(1, "Page must be at least 1."),
+  pagesToDownload: z
+    .number({ error: "Enter the number of pages to download." })
+    .int("Enter a whole number of pages.")
+    .min(1, "Pages to download must be at least 1."),
 });
 
 type DownloadFeedback = {
-  tone: "success" | "error";
+  tone: "success" | "error" | "info";
   message: string;
 };
 
@@ -77,12 +87,13 @@ function buildPurityFilter(purityPreset: SearchPageFormValues["purityPreset"]): 
   }
 }
 
-function buildSearchFilters(values: SearchPageFormValues): WallhavenQueryFilters {
+function buildSearchFilters(values: SearchPageFormValues): SearchQuery {
   const baseFilters = {
     categories: values.category,
     purity: buildPurityFilter(values.purityPreset),
     q: values.q.trim(),
     page: values.page,
+    ...(values.colors && { colors: values.colors }),
     ...(values.resolution === "all" ? {} : { atLeast: values.resolution }),
     ...(values.aspectRatio === "all" ? {} : { ratios: values.aspectRatio }),
   };
@@ -97,21 +108,18 @@ function buildSearchFilters(values: SearchPageFormValues): WallhavenQueryFilters
 
   return {
     ...baseFilters,
-    sorting: "date_added",
+    sorting: values.sorting,
   };
 }
 
-function buildFiltersForPage(filters: WallhavenQueryFilters, page: number): WallhavenQueryFilters {
+function buildFiltersForPage(filters: SearchQuery, page: number): SearchQuery {
   return {
     ...filters,
     page,
-  } as WallhavenQueryFilters;
+  } as SearchQuery;
 }
 
-function areFormValuesEqual(
-  left: SearchPageFormValues | null,
-  right: SearchPageFormValues | null,
-): boolean {
+function areFormValuesEqual(left: SearchPageFormValues | null, right: SearchPageFormValues | null): boolean {
   if (!left || !right) {
     return left === right;
   }
@@ -120,6 +128,7 @@ function areFormValuesEqual(
     left.category === right.category &&
     left.purityPreset === right.purityPreset &&
     left.sorting === right.sorting &&
+    left.colors === right.colors &&
     left.topRange === right.topRange &&
     left.resolution === right.resolution &&
     left.aspectRatio === right.aspectRatio &&
@@ -172,9 +181,7 @@ function getFallbackFileExtension(fileType: string): string {
 
 function buildDownloadFileName(wallpaper: SearchWallpaper): string {
   try {
-    const pathSegments = new URL(wallpaper.path).pathname
-      .split("/")
-      .filter(Boolean);
+    const pathSegments = new URL(wallpaper.path).pathname.split("/").filter(Boolean);
     const fileName = pathSegments[pathSegments.length - 1]?.trim();
 
     if (fileName) {
@@ -190,6 +197,7 @@ function buildDownloadFileName(wallpaper: SearchWallpaper): string {
 function buildWallpaperDownloadRequest(wallpaper: SearchWallpaper) {
   return {
     wallpaperId: wallpaper.id,
+    ...(wallpaper.metadata && { metadata: wallpaper.metadata }),
     imageUrl: wallpaper.path,
     fileName: buildDownloadFileName(wallpaper),
     purity: wallpaper.purity,
@@ -208,7 +216,7 @@ function chunkWallpapers(wallpapers: SearchWallpaper[], chunkSize: number): Sear
 }
 
 function formatWallpaperCount(count: number): string {
-  return `${count} 张壁纸`;
+  return `${count} wallpaper${count === 1 ? "" : "s"}`;
 }
 
 function formatSearchFileSize(bytes: number): string {
@@ -258,31 +266,49 @@ function decrementDownloadActivity(
   return nextCounts;
 }
 
-export function SearchPage() {
+const defaults: SearchPageFormValues = {
+  category: "all",
+  colors: "",
+  purityPreset: "sfw",
+  sorting: "date_added",
+  topRange: "1M",
+  resolution: "all",
+  aspectRatio: "16x9",
+  q: "",
+  page: 1,
+  pagesToDownload: 1,
+};
+
+type SearchProps = {
+  toolbar?: HTMLElement | null;
+  filtersOpen?: boolean;
+  showFilters?: () => void;
+  onSearch?: () => void;
+};
+
+export function SearchPage({ toolbar, filtersOpen = true, showFilters, onSearch }: SearchProps) {
+  const enqueueDownload = useEnqueueDownload();
+  const enqueueToast = useUiShellStore((s) => s.enqueueToast);
+  const page = useRef<HTMLElement>(null);
   const initialSessionSnapshot = getSearchPageSessionSnapshot();
   const restoredSearchState = getRestoredSearchState(initialSessionSnapshot);
-  const { formState, handleSubmit, register, setValue, watch } = useForm<SearchPageFormValues>({
+  const { formState, handleSubmit, register, reset, setValue, watch } = useForm<SearchPageFormValues>({
     resolver: zodResolver(searchSchema),
-    defaultValues: initialSessionSnapshot?.formValues ?? {
-      category: "all",
-      purityPreset: "sfw",
-      sorting: "date_added",
-      topRange: "1M",
-      resolution: "all",
-      aspectRatio: "16x9",
-      q: "",
-      page: 1,
-      pagesToDownload: 1,
-    },
+    defaultValues: initialSessionSnapshot?.formValues ?? defaults,
   });
   const [submittedFormValues, setSubmittedFormValues] = useState<SearchPageFormValues | null>(
     initialSessionSnapshot?.submittedFormValues ?? null,
   );
   const [result, setResult] = useState<SearchWallpapersResponse | null>(restoredSearchState.result);
   const [searchError, setSearchError] = useState<string | null>(restoredSearchState.searchError);
-  const [downloadFeedback, setDownloadFeedback] = useState<DownloadFeedback | null>(null);
+  const setDownloadFeedback = (feedback: DownloadFeedback) =>
+    enqueueToast({
+      id: "search-action",
+      title: feedback.message,
+      tone: feedback.tone,
+    });
   const [downloadActivityCounts, setDownloadActivityCounts] = useState<DownloadActivityCounts>({});
-  const [activeFilters, setActiveFilters] = useState<WallhavenQueryFilters | null>(
+  const [activeFilters, setActiveFilters] = useState<SearchQuery | null>(
     restoredSearchState.activeFilters,
   );
   const [isBulkDownloading, setIsBulkDownloading] = useState(false);
@@ -293,6 +319,7 @@ export function SearchPage() {
   const isActiveRef = useRef(true);
 
   useEffect(() => {
+    isActiveRef.current = true;
     return () => {
       isActiveRef.current = false;
     };
@@ -327,10 +354,10 @@ export function SearchPage() {
   const canDownloadSelected =
     selectedWallpapersToDownload.length > 0 && !isSelectedDownloading && !isBulkDownloading;
   const selectedDownloadButtonLabel = isSelectedDownloading
-    ? "下载选中中..."
+    ? "Downloading selection…"
     : selectedWallpapers.length > 0 && selectedWallpapersToDownload.length === 0
-      ? "选中项正在下载"
-      : "下载选中";
+      ? "Already downloading"
+      : "Download selected";
 
   useEffect(() => {
     if (selectedSearchIds.length === 0) {
@@ -343,46 +370,38 @@ export function SearchPage() {
     }
 
     const resultWallpaperIds = new Set(result.data.map((wallpaper) => wallpaper.id));
-    const visibleSelectedIds = selectedSearchIds.filter((wallpaperId) =>
-      resultWallpaperIds.has(wallpaperId),
-    );
+    const visibleSelectedIds = selectedSearchIds.filter((wallpaperId) => resultWallpaperIds.has(wallpaperId));
 
     if (!areStringArraysEqual(selectedSearchIds, visibleSelectedIds)) {
       setSelectedSearchIds(visibleSelectedIds);
     }
   }, [clearSelectedSearchIds, result, selectedSearchIds, setSelectedSearchIds]);
 
-  const resultCountLabel = useMemo(() => {
-    if (!result || result.data.length === 0) {
-      return null;
-    }
-
-    return `当前页已加载 ${formatWallpaperCount(result.data.length)}。`;
-  }, [result]);
   const isResultAlignedWithForm = useMemo(
     () => Boolean(result && submittedFormValues && areFormValuesEqual(formValues, submittedFormValues)),
     [formValues, result, submittedFormValues],
   );
   const bulkDownloadLabel = useMemo(() => {
     if (isBulkDownloading) {
-      return "下载当前查询中...";
+      return "Downloading pages…";
     }
 
     if (result && !isResultAlignedWithForm) {
-      return "重新搜索后批量下载";
+      return "Search again to download";
     }
 
     if (pagesToDownload > 1) {
-      return `下载 ${pagesToDownload} 页`;
+      return `Download ${pagesToDownload} pages`;
     }
 
-    return "下载当前查询";
+    return "Download page";
   }, [isBulkDownloading, isResultAlignedWithForm, pagesToDownload, result]);
   const resultSummaryLabel = useMemo(() => {
     if (!result) {
       return null;
     }
 
+    if (!result.data.length) return "0 results";
     return `${result.meta.total.toLocaleString()} results · Page ${result.meta.currentPage} of ${result.meta.lastPage}`;
   }, [result]);
   const inspectorWallpaper = selectedWallpapers[0] ?? null;
@@ -396,7 +415,7 @@ export function SearchPage() {
       await writeClipboardText(selectedWallpapers.map((wallpaper) => wallpaper.shortUrl).join("\n"));
       setDownloadFeedback({
         tone: "success",
-        message: `Copied ${formatWallpaperCount(selectedWallpapers.length)} Wallhaven links to clipboard.`,
+        message: `Copied ${selectedWallpapers.length} Wallhaven links.`,
       });
     } catch (error) {
       setDownloadFeedback({
@@ -406,23 +425,41 @@ export function SearchPage() {
     }
   };
 
-  const onSubmit = handleSubmit(async (values) => {
-    setSearchError(null);
-    setResult(null);
-    setDownloadFeedback(null);
-    setSubmittedFormValues(values);
-    clearSelectedSearchIds();
+  const pageSeed = useRef<string | undefined>(undefined);
+  const submit = handleSubmit(
+    async (values) => {
+      const container = page.current?.closest("main");
+      if (container) container.scrollTop = 0;
+      setSearchError(null);
+      setResult(null);
+      setSubmittedFormValues(values);
+      clearSelectedSearchIds();
 
-    try {
-      const filters = buildSearchFilters(values);
-      const nextResult = await searchWallpapersInService(filters);
-      setResult(nextResult);
-      setActiveFilters(filters);
-    } catch (error) {
-      setSearchError(getErrorMessage(error, "Search failed."));
-      setActiveFilters(null);
-    }
-  });
+      try {
+        const filters = buildSearchFilters(values);
+        if (filters.sorting === "random" && pageSeed.current) filters.seed = pageSeed.current;
+        pageSeed.current = undefined;
+        const nextResult = await searchWallpapersInService(filters);
+        if (filters.sorting === "random" && nextResult.meta.seed) filters.seed = nextResult.meta.seed;
+        setResult(nextResult);
+        setActiveFilters(filters);
+      } catch (error) {
+        setSearchError(getErrorMessage(error, "Search failed."));
+        setActiveFilters(null);
+      }
+    },
+    () => {
+      showFilters?.();
+      const container = page.current?.closest("main");
+      if (container) container.scrollTop = 0;
+    },
+  );
+
+  const runSearch = () => {
+    if (formState.isSubmitting || isBulkDownloading) return;
+    onSearch?.();
+    void submit();
+  };
 
   const onToggleSelection = (wallpaperId: string, checked: boolean) => {
     if (isSelectedDownloading) {
@@ -440,23 +477,49 @@ export function SearchPage() {
     setSelectedSearchIds(selectedSearchIds.filter((selectedId) => selectedId !== wallpaperId));
   };
 
-  const onDownload = async (wallpaper: SearchWallpaper) => {
+  const onFavorite = async (wallpaper: SearchWallpaper) => {
+    try {
+      await setGalleryFavorite({
+        wallpaperId: wallpaper.id,
+        isFavorite: true,
+        wallpaper: buildWallpaperDownloadRequest(wallpaper),
+      });
+      useUiShellStore.getState().invalidateArchive();
+      setDownloadFeedback({ tone: "success", message: "Added to Gallery favorites." });
+    } catch (error) {
+      setDownloadFeedback({ tone: "error", message: getErrorMessage(error, "收藏失败，请重试。") });
+    }
+  };
+
+  const onDownload = async (wallpaper: SearchWallpaper, favorite: boolean) => {
     if (downloadingWallpaperIdSet.has(wallpaper.id)) {
       return;
     }
 
     const downloadRequest = buildWallpaperDownloadRequest(wallpaper);
 
-    setDownloadActivityCounts((currentCounts) =>
-      incrementDownloadActivity(currentCounts, [wallpaper.id]),
-    );
+    setDownloadActivityCounts((currentCounts) => incrementDownloadActivity(currentCounts, [wallpaper.id]));
     setDownloadFeedback({
-      tone: "success",
-      message: `${downloadRequest.fileName} 已开始下载，请前往 Downloads 查看进度。`,
+      tone: "info",
+      message: `Queued ${downloadRequest.fileName}.`,
     });
 
     try {
-      await downloadWallpaperInService(downloadRequest);
+      const task = await enqueueDownload(downloadRequest);
+      if (task.status !== "succeeded" && task.status !== "skipped_existing") {
+        if (task.status === "failed") throw new Error(task.failureReason ?? "Download failed.");
+        return;
+      }
+      if (favorite) {
+        try {
+          await setGalleryFavorite({ wallpaperId: wallpaper.id, isFavorite: true });
+        } catch (error) {
+          throw new Error(
+            "Saved, but could not add to favorites. " + getErrorMessage(error, "Retry in Gallery."),
+          );
+        }
+        useUiShellStore.getState().invalidateArchive();
+      }
 
       if (!isActiveRef.current) {
         return;
@@ -464,7 +527,11 @@ export function SearchPage() {
 
       setDownloadFeedback({
         tone: "success",
-        message: `${downloadRequest.fileName} 下载完成，请前往 Downloads 查看任务记录。`,
+        message: favorite
+          ? "Added to Gallery favorites."
+          : task.status === "skipped_existing"
+            ? "Already saved."
+            : `Downloaded ${downloadRequest.fileName}.`,
       });
     } catch (error) {
       if (!isActiveRef.current) {
@@ -507,17 +574,13 @@ export function SearchPage() {
       for (const chunk of chunkWallpapers(selectedWallpapersToDownload, BULK_DOWNLOAD_CONCURRENCY)) {
         const settledDownloads = await Promise.allSettled(
           chunk.map(async (wallpaper) => {
-            await downloadWallpaperInService(buildWallpaperDownloadRequest(wallpaper));
+            await enqueueDownload(buildWallpaperDownloadRequest(wallpaper));
           }),
         );
 
         processedWallpapers += settledDownloads.length;
-        successfulDownloads += settledDownloads.filter(
-          (download) => download.status === "fulfilled",
-        ).length;
-        failedDownloads += settledDownloads.filter(
-          (download) => download.status === "rejected",
-        ).length;
+        successfulDownloads += settledDownloads.filter((download) => download.status === "fulfilled").length;
+        failedDownloads += settledDownloads.filter((download) => download.status === "rejected").length;
 
         if (isActiveRef.current) {
           setDownloadFeedback({
@@ -530,8 +593,8 @@ export function SearchPage() {
       if (isActiveRef.current) {
         const summary =
           failedDownloads === 0
-            ? `Finished downloading ${formatWallpaperCount(successfulDownloads)} from the current selection. 前往 Downloads 查看任务记录。`
-            : `Finished downloading ${formatWallpaperCount(successfulDownloads)} from the current selection; ${failedDownloads} failed. 前往 Downloads 查看任务记录。`;
+            ? `Finished downloading ${formatWallpaperCount(successfulDownloads)} from the current selection.`
+            : `Finished downloading ${formatWallpaperCount(successfulDownloads)} from the current selection; ${failedDownloads} failed.`;
 
         setDownloadFeedback({
           tone: failedDownloads > 0 ? "error" : "success",
@@ -596,7 +659,7 @@ export function SearchPage() {
         for (const chunk of chunkWallpapers(pageWallpapersToDownload, BULK_DOWNLOAD_CONCURRENCY)) {
           const settledDownloads = await Promise.allSettled(
             chunk.map(async (wallpaper) => {
-              await downloadWallpaperInService(buildWallpaperDownloadRequest(wallpaper));
+              await enqueueDownload(buildWallpaperDownloadRequest(wallpaper));
             }),
           );
 
@@ -604,9 +667,7 @@ export function SearchPage() {
           successfulDownloads += settledDownloads.filter(
             (download) => download.status === "fulfilled",
           ).length;
-          failedDownloads += settledDownloads.filter(
-            (download) => download.status === "rejected",
-          ).length;
+          failedDownloads += settledDownloads.filter((download) => download.status === "rejected").length;
 
           if (isActiveRef.current) {
             setDownloadFeedback({
@@ -620,8 +681,8 @@ export function SearchPage() {
       if (isActiveRef.current) {
         const summary =
           failedDownloads === 0
-            ? `Finished downloading ${formatWallpaperCount(successfulDownloads)}. 前往 Downloads 查看任务记录。`
-            : `Finished downloading ${formatWallpaperCount(successfulDownloads)}; ${failedDownloads} failed. 前往 Downloads 查看任务记录。`;
+            ? `Finished downloading ${formatWallpaperCount(successfulDownloads)}.`
+            : `Finished downloading ${formatWallpaperCount(successfulDownloads)}; ${failedDownloads} failed.`;
 
         setDownloadFeedback({
           tone: failedDownloads > 0 ? "error" : "success",
@@ -644,371 +705,208 @@ export function SearchPage() {
       }
     }
   };
-  const headingBadge = formState.isSubmitting
-    ? { label: "Searching", tone: "info" as const }
+  const searchStatus = formState.isSubmitting
+    ? "Searching"
     : searchError
-      ? { label: "Search error", tone: "error" as const }
-      : result
-        ? { label: "Results loaded", tone: "success" as const }
-        : { label: "Ready to search", tone: "info" as const };
+      ? "Search error"
+      : (resultSummaryLabel ?? "Ready to search");
+
+  const searchBox = (
+    <form
+      id="wallpaper-search"
+      role="search"
+      noValidate
+      className="flex min-w-0 gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        runSearch();
+      }}
+    >
+      <div className="relative min-w-0 flex-1">
+        <SearchIcon className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" />
+        <input
+          id="search-query"
+          type="search"
+          className="wh-control pl-10 pr-8"
+          placeholder="Search wallpapers"
+          aria-label="Search wallpapers"
+          aria-keyshortcuts="/"
+          aria-invalid={!!formState.errors.q}
+          {...register("q")}
+        />
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none absolute right-3 top-3 text-xs text-muted-foreground"
+        >
+          /
+        </kbd>
+      </div>
+      <Button type="submit" disabled={formState.isSubmitting || isBulkDownloading}>
+        Search
+      </Button>
+    </form>
+  );
+
+  const resetFilters = () => reset({ ...defaults, q: formValues.q });
+  const goToPage = (next: number) => {
+    pageSeed.current = activeFilters?.seed;
+    setValue("page", next);
+    runSearch();
+  };
 
   return (
-    <section className="space-y-6">
-      <PageHeading
-        badge={headingBadge.label}
-        badgeTone={headingBadge.tone}
-        description="Search and discover wallpapers from Wallhaven."
-        eyebrow="Wallpaper discovery"
-        title="Search"
+    <section className="space-y-4" ref={page}>
+      {toolbar ? createPortal(searchBox, toolbar) : searchBox}
+      <SearchFilters
+        register={register}
+        open={filtersOpen}
+        toplist={formValues.sorting === "toplist"}
+        onToplist={() => setValue("sorting", "toplist")}
+        onReset={resetFilters}
       />
-
-      <div className="wh-dense-bento grid grid-cols-1 items-start gap-[22px] min-[1180px]:grid-cols-[minmax(0,1fr)_260px] min-[1440px]:gap-[26px]">
-        <div className="min-w-0 space-y-6">
-          <section aria-label="Search filters">
-            <form className="space-y-4" onSubmit={onSubmit}>
-              <div className="grid grid-cols-1 gap-[12px] sm:grid-cols-[minmax(0,1fr)_122px] sm:gap-[18px]">
-                <label className="relative block" htmlFor="search-query">
-                  <SearchIcon className="pointer-events-none absolute left-5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    aria-invalid={formState.errors.q ? true : undefined}
-                    aria-label="关键词"
-                    className="wh-control h-[42px] w-full pl-12 pr-4 text-[13px]"
-                    id="search-query"
-                    placeholder="Search for wallpapers  (e.g. mountains, anime, space...)"
-                    {...register("q")}
-                  />
-                </label>
-                <Button
-                  aria-label="搜索"
-                  className="h-[42px] rounded-[14px] text-[14px]"
-                  disabled={formState.isSubmitting || isBulkDownloading}
-                  type="submit"
-                >
-                  {formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  Search
-                </Button>
-              </div>
-
-              {formState.errors.q ? (
-                <p className="-mt-2 text-[12px] text-destructive" role="alert">
-                  {formState.errors.q.message}
-                </p>
-              ) : null}
-
-              <div className="grid grid-cols-1 gap-[12px] sm:grid-cols-2 lg:grid-cols-3 min-[1500px]:grid-cols-[repeat(5,minmax(0,1fr))_142px]">
-                <label className="wh-control flex h-[54px] flex-col justify-center px-4" htmlFor="search-category">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">Category</span>
-                  <select aria-label="分类" className="bg-transparent text-[13px] font-semibold outline-none" id="search-category" {...register("category")}>
-                    <option value="all">All</option>
-                    <option value="general">General</option>
-                    <option value="anime">Anime</option>
-                    <option value="people">People</option>
-                    <option value="ga">General + Anime</option>
-                    <option value="gp">General + People</option>
-                  </select>
-                </label>
-                <label className="wh-control flex h-[54px] flex-col justify-center px-4" htmlFor="search-purity">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">Purity</span>
-                  <select aria-label="纯净度" className="bg-transparent text-[13px] font-semibold outline-none" id="search-purity" {...register("purityPreset")}>
-                    <option value="sfw">SFW</option>
-                    <option value="sketchy">Sketchy</option>
-                    <option value="nsfw">NSFW</option>
-                    <option value="ws">SFW + Sketchy</option>
-                    <option value="wn">SFW + NSFW</option>
-                    <option value="sn">Sketchy + NSFW</option>
-                    <option value="all">All purity levels</option>
-                  </select>
-                </label>
-                <label className="wh-control flex h-[54px] flex-col justify-center px-4" htmlFor="search-sorting">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">Sorting</span>
-                  <select aria-label="排序" className="bg-transparent text-[13px] font-semibold outline-none" id="search-sorting" {...register("sorting")}>
-                    <option value="date_added">Date added</option>
-                    <option value="toplist">Toplist</option>
-                  </select>
-                </label>
-                <label className="wh-control flex h-[54px] flex-col justify-center px-4" htmlFor="search-resolution">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">Resolution</span>
-                  <select aria-label="分辨率" className="bg-transparent text-[13px] font-semibold outline-none" id="search-resolution" {...register("resolution")}>
-                    <option value="all">All</option>
-                    <option value="1920x1080">1080p+</option>
-                    <option value="2560x1440">2K+</option>
-                    <option value="3840x2160">4K+</option>
-                  </select>
-                </label>
-                <label className="wh-control flex h-[54px] flex-col justify-center px-4" htmlFor="search-aspect-ratio">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">Aspect Ratio</span>
-                  <select aria-label="宽高比" className="bg-transparent text-[13px] font-semibold outline-none" id="search-aspect-ratio" {...register("aspectRatio")}>
-                    <option value="all">All</option>
-                    <option value="16x9">16:9</option>
-                    <option value="16x10">16:10</option>
-                    <option value="21x9">21:9</option>
-                    <option value="4x3">4:3</option>
-                    <option value="portrait">Portrait</option>
-                  </select>
-                </label>
-                <div className="wh-control flex h-[54px] flex-col justify-center px-4">
-                  <span className="text-[9px] font-semibold uppercase leading-4 text-muted-foreground">More Filters</span>
-                  <span className="flex items-center justify-between gap-3">
-                    {formValues.sorting === "toplist" ? (
-                      <select aria-label="热榜范围" className="min-w-0 bg-transparent text-[13px] font-semibold outline-none" id="search-top-range" {...register("topRange")}>
-                        <option value="1M">Past month</option>
-                        <option value="1d">Past day</option>
-                        <option value="3d">Past 3 days</option>
-                        <option value="1w">Past week</option>
-                        <option value="3M">Past 3 months</option>
-                        <option value="6M">Past 6 months</option>
-                        <option value="1y">Past year</option>
-                      </select>
-                    ) : (
-                      <button
-                        className="min-w-0 text-left text-[13px] font-semibold text-muted-foreground transition hover:text-foreground"
-                        onClick={() => {
-                          setValue("sorting", "toplist", { shouldDirty: true, shouldTouch: true });
-                        }}
-                        type="button"
-                      >
-                        Use Toplist
-                      </button>
-                    )}
-                    <SlidersHorizontal className="h-4 w-4 shrink-0 text-primary" />
-                  </span>
-                </div>
-              </div>
-            </form>
-          </section>
-
-          <section aria-label="Search results" className="space-y-4">
-            <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-                <h3 className="text-[14px] font-semibold text-foreground">
-                  {resultSummaryLabel ?? "Start with a query"}
-                </h3>
-                {result ? (
-                  <span className="text-[13px] font-medium text-muted-foreground">
-                    Page {result.meta.currentPage} of {result.meta.lastPage}
-                  </span>
-                ) : null}
-              </div>
-              {result && result.data.length > 0 ? (
-                <div className="flex flex-wrap items-center justify-end gap-3">
-                  <Button
-                    aria-label={bulkDownloadLabel}
-                    className="h-[42px] rounded-[14px] px-4"
-                    disabled={formState.isSubmitting || isBulkDownloading || !isResultAlignedWithForm}
-                    onClick={() => {
-                      void onBulkDownload();
-                    }}
-                    type="button"
-                  >
-                    {isBulkDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                    <span className="sr-only">{bulkDownloadLabel}</span>
-                  </Button>
-                  <div className="inline-flex h-[42px] items-center rounded-[14px] border border-border bg-[var(--surface-deep)] px-4 text-[13px] font-semibold text-muted-foreground">
-                    {result.meta.perPage} per page
-                  </div>
-                  <button
-                    aria-label="Clear selection"
-                    className="wh-icon-button h-[42px] w-[42px]"
-                    disabled={selectedSearchIds.length === 0 || isSelectedDownloading}
-                    onClick={clearSelectedSearchIds}
-                    type="button"
-                  >
-                    <X className="h-4 w-4 text-primary" />
-                  </button>
-                </div>
-              ) : null}
-            </div>
-
-            {searchError ? <ErrorState message={searchError} /> : null}
-
-            {downloadFeedback ? (
-              <div
-                className={
-                  downloadFeedback.tone === "error"
-                    ? "rounded-[14px] border border-destructive/40 bg-destructive/10 px-4 py-3 text-[13px] text-destructive"
-                    : "wh-soft-success rounded-[14px] px-4 py-3 text-[13px] font-medium"
+      {Object.entries(formState.errors).map(([name, error]) => (
+        <ErrorState key={name} message={error.message ?? "Check the search filters."} />
+      ))}
+      <section aria-label="Search results" className="space-y-4">
+        <PageHeading title="Search" badge={searchStatus} badgeTone={searchError ? "error" : "info"}>
+          {result && result.data.length > 0 && (
+            <>
+              <button
+                aria-label="Previous page"
+                title="Previous page"
+                className="wh-icon-button"
+                disabled={isBulkDownloading || !isResultAlignedWithForm || result.meta.currentPage <= 1}
+                onClick={() => goToPage(result.meta.currentPage - 1)}
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                aria-label="Next page"
+                title="Next page"
+                className="wh-icon-button"
+                disabled={
+                  isBulkDownloading ||
+                  !isResultAlignedWithForm ||
+                  result.meta.currentPage >= result.meta.lastPage
                 }
-                role={downloadFeedback.tone === "error" ? "alert" : "status"}
+                onClick={() => goToPage(result.meta.currentPage + 1)}
               >
-                {downloadFeedback.message}
-              </div>
-            ) : null}
-
-            {!searchError && resultCountLabel ? (
-              <div className="sr-only">{resultCountLabel}</div>
-            ) : null}
-
-            {formState.isSubmitting ? (
-              <div className="grid grid-cols-1 gap-[18px] sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading search results">
-                {Array.from({ length: 9 }, (_, index) => (
-                  <div className="h-[156px] animate-pulse rounded-2xl border border-border bg-[var(--surface-deep)]" key={index} />
-                ))}
-              </div>
-            ) : null}
-
-            {!searchError && !formState.isSubmitting && result && result.data.length === 0 ? (
-              <EmptyState title="No wallpapers matched the current filters." />
-            ) : null}
-
-            {!searchError && !formState.isSubmitting && result && result.data.length > 0 ? (
-              <WallpaperGrid
-                downloadingWallpaperIds={downloadingWallpaperIdSet}
-                onDownload={(wallpaper) => {
-                  void onDownload(wallpaper);
-                }}
-                onToggleSelection={onToggleSelection}
-                selectedWallpaperIds={selectedWallpaperSet}
-                selectionDisabled={isSelectedDownloading}
-                wallpapers={result.data}
-              />
-            ) : null}
-
-            {!searchError && !formState.isSubmitting && !result ? (
-              <EmptyState
-                description="Try mountains, anime, city night, space, or 4K landscape."
-                title="Start with a query"
-              />
-            ) : null}
-          </section>
-        </div>
-
-        <aside className="app-panel space-y-6 p-6 min-[1180px]:min-h-[600px]" aria-label="Inspector">
-          <div className="space-y-2">
-            <h3 className="text-[20px] font-semibold leading-7 text-foreground">Inspector</h3>
-            <p className="text-[13px] font-medium text-muted-foreground">
-              {selectedWallpapers.length > 0
-                ? `Selected ${selectedWallpapers.length} wallpapers`
-                : "Start with a query"}
-            </p>
-          </div>
-
-          {selectedWallpapers.length > 0 ? (
-            <div className="space-y-4">
-              <div className="rounded-[16px] border border-border bg-[var(--surface-deep)] p-4">
-                <p className="text-[10px] font-semibold uppercase text-muted-foreground">Batch action</p>
-                <p className="mt-3 text-[16px] font-semibold text-foreground">Download selected</p>
-                <p className="mt-1 text-[12px] text-muted-foreground">
-                  已选择 {selectedWallpapers.length} 项 · {selectedWallpapers.length} files
-                </p>
-              </div>
+                <ChevronRight />
+              </button>
               <Button
-                aria-label={selectedDownloadButtonLabel}
-                className="h-12 w-full rounded-[14px]"
-                disabled={!canDownloadSelected}
-                onClick={() => {
-                  void onDownloadSelected();
-                }}
-                type="button"
-              >
-                {isSelectedDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                {selectedDownloadButtonLabel}
-              </Button>
-              <Button
-                className="h-12 w-full rounded-[14px]"
-                onClick={() => {
-                  void copySelectedLinks();
-                }}
-                type="button"
+                disabled={formState.isSubmitting || isBulkDownloading || !isResultAlignedWithForm}
                 variant="outline"
+                onClick={onBulkDownload}
               >
-                <Copy className="h-4 w-4" />
-                Copy links
-              </Button>
-              <Button
-                aria-label="清除选择"
-                className="h-10 w-full rounded-[14px]"
-                disabled={isSelectedDownloading}
-                onClick={clearSelectedSearchIds}
-                type="button"
-                variant="ghost"
-              >
-                <X className="h-4 w-4" />
-                Clear selection
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="rounded-[16px] border border-border bg-[var(--surface-deep)] p-4 text-[13px] leading-6 text-muted-foreground">
-                Search, then click the selection badge on cards to enable batch actions here.
-              </div>
-              <Button
-                aria-label={bulkDownloadLabel}
-                className="h-12 w-full rounded-[14px]"
-                disabled={!result || result.data.length === 0 || formState.isSubmitting || isBulkDownloading || !isResultAlignedWithForm}
-                onClick={() => {
-                  void onBulkDownload();
-                }}
-                type="button"
-              >
-                {isBulkDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                <Download />
                 {bulkDownloadLabel}
               </Button>
-              <label className="block space-y-2 text-[12px] font-semibold text-muted-foreground">
-                起始页
-                <input
-                  className="wh-control h-10 w-full px-3 text-[13px] text-foreground"
-                  min={1}
-                  type="number"
-                  {...register("page", { valueAsNumber: true })}
-                />
-              </label>
-              <label className="block space-y-2 text-[12px] font-semibold text-muted-foreground">
-                批量页数
-                <input
-                  className="wh-control h-10 w-full px-3 text-[13px] text-foreground"
-                  min={1}
-                  type="number"
-                  {...register("pagesToDownload", { valueAsNumber: true })}
-                />
-              </label>
-            </div>
+            </>
           )}
-
-          {inspectorWallpaper ? (
-            <dl className="space-y-6 text-[13px]">
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">Resolution</dt>
-                <dd className="mt-2 text-foreground">{inspectorWallpaper.resolution}</dd>
+        </PageHeading>
+        {searchError && <ErrorState message={searchError} onRetry={runSearch} />}
+        {formState.isSubmitting && <LoadingSkeleton grid label="Loading wallpapers…" />}
+        {!formState.isSubmitting && !searchError && !result && (
+          <EmptyState
+            title="Start with a query"
+            description="Enter a keyword or search with just the filters."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                {["Mountains", "City lights", "Ocean", "Space"].map((term) => (
+                  <Button
+                    key={term}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setValue("q", term);
+                      goToPage(1);
+                    }}
+                  >
+                    {term}
+                  </Button>
+                ))}
               </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">Purity</dt>
-                <dd className="mt-2 uppercase text-foreground">{inspectorWallpaper.purity}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">Ratio</dt>
-                <dd className="mt-2 text-foreground">{inspectorWallpaper.ratio}</dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">File</dt>
-                <dd className="mt-2 text-foreground">
+            }
+          />
+        )}
+        {result && !result.data.length && (
+          <EmptyState
+            title="No wallpapers matched the current filters."
+            action={
+              <Button
+                onClick={() => {
+                  resetFilters();
+                  runSearch();
+                }}
+              >
+                Reset and search again
+              </Button>
+            }
+          />
+        )}
+        {result && result.data.length > 0 && (
+          <WallpaperGrid
+            downloadingWallpaperIds={downloadingWallpaperIdSet}
+            onDownload={onDownload}
+            onFavorite={searchOptions.canFavoriteDirectly ? onFavorite : undefined}
+            onToggleSelection={onToggleSelection}
+            selectedWallpaperIds={selectedWallpaperSet}
+            selectionDisabled={isSelectedDownloading}
+            wallpapers={result.data}
+          />
+        )}
+        {inspectorWallpaper && (
+          <aside aria-label="Selection" className="app-panel wh-sticky border-primary">
+            <details>
+              <summary className="font-medium text-primary">{selectedWallpapers.length} selected</summary>
+              <div className="mt-2 space-y-1 text-xs">
+                <p>
+                  {inspectorWallpaper.id} · {inspectorWallpaper.resolution} · {inspectorWallpaper.purity}
+                </p>
+                <p>
                   {formatSearchFileSize(inspectorWallpaper.fileSize)} · {inspectorWallpaper.fileType}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">Engagement</dt>
-                <dd className="mt-2 text-foreground">
-                  {inspectorWallpaper.views.toLocaleString()} views · {inspectorWallpaper.favorites.toLocaleString()} favorites
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[10px] font-semibold uppercase text-muted-foreground">Colors</dt>
-                <dd className="mt-2 flex flex-wrap gap-2">
+                </p>
+                <p>
+                  {inspectorWallpaper.views.toLocaleString()} views ·{" "}
+                  {inspectorWallpaper.favorites.toLocaleString()} favorites
+                </p>
+                <div className="flex flex-wrap gap-2">
                   {inspectorWallpaper.colors.map((color) => (
-                    <span className="inline-flex items-center gap-2 text-foreground" key={color}>
-                      <span
-                        aria-hidden="true"
-                        className="h-4 w-4 rounded-full border border-border"
-                        style={{ backgroundColor: color }}
-                      />
+                    <span key={color} className="inline-flex items-center gap-1">
+                      <span className="size-3 rounded-full border" style={{ backgroundColor: color }} />
                       {color}
                     </span>
                   ))}
-                </dd>
+                </div>
               </div>
-            </dl>
-          ) : null}
-        </aside>
-      </div>
+            </details>
+            <div className="wh-selection-actions flex flex-wrap gap-2">
+              <Button disabled={!canDownloadSelected} onClick={onDownloadSelected}>
+                <Download />
+                {selectedDownloadButtonLabel}
+              </Button>
+              <Button
+                variant="outline"
+                title="Copy links"
+                aria-label="Copy links"
+                onClick={copySelectedLinks}
+              >
+                <Copy />
+                <span>Copy links</span>
+              </Button>
+              <button
+                aria-label="Clear selection"
+                title="Clear selection"
+                className="wh-icon-button"
+                disabled={isSelectedDownloading}
+                onClick={clearSelectedSearchIds}
+              >
+                <X />
+              </button>
+            </div>
+          </aside>
+        )}
+      </section>
     </section>
   );
 }

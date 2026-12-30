@@ -84,3 +84,11 @@ export interface WallhavenNonToplistQueryParams extends WallhavenQueryParamsBase
 export type WallhavenQueryParams =
   | WallhavenToplistQueryParams
   | WallhavenNonToplistQueryParams;
+
+// Keep the native command contract limited to the sort modes supported by Rust.
+export const SEARCH_SORTINGS = [...VALID_SORTINGS, "relevance", "views", "favorites", "random"] as const;
+export type SearchSorting = (typeof SEARCH_SORTINGS)[number];
+export type SearchQuery = (WallhavenToplistQueryFilters | (WallhavenQueryFilterBase & {
+  sorting?: Exclude<SearchSorting, "toplist">;
+  topRange?: never;
+})) & { colors?: string; seed?: string };

@@ -3,10 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Copy, ExternalLink, FolderOpen, ImageIcon, RotateCcw, Trash2 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type {
-  DownloadListItem,
-  DownloadTaskStatus,
-} from "@/application/downloads/downloads.types";
+import type { DownloadListItem, DownloadTaskStatus } from "@/application/downloads/downloads.types";
 
 type DownloadTaskCardProps = {
   canUseNativeShell: boolean;
@@ -20,9 +17,9 @@ type DownloadTaskCardProps = {
 const statusTextClasses: Record<DownloadTaskStatus, string> = {
   queued: "text-muted-foreground",
   running: "text-primary",
-  succeeded: "text-emerald-400",
+  succeeded: "text-success",
   failed: "text-destructive",
-  skipped_existing: "text-amber-300",
+  skipped_existing: "text-warning",
 };
 
 function formatBytes(bytes: number): string {
@@ -102,6 +99,7 @@ function getTaskDetailLabel(download: DownloadListItem): string {
     case "running":
       return download.downloadedBytes > 0 ? "Byte progress" : "Connecting";
     case "succeeded":
+      if (download.createdAt) return "已交给浏览器保存";
       return download.absolutePath ? "Ready to open" : "Path unavailable";
     case "skipped_existing":
       return download.absolutePath ? "Already saved" : "Path unavailable";
@@ -116,7 +114,7 @@ function getProgressBarClass(status: DownloadTaskStatus): string {
       return "bg-destructive";
     case "succeeded":
     case "skipped_existing":
-      return "bg-emerald-400";
+      return "bg-success";
     case "queued":
       return "bg-muted-foreground";
     case "running":
@@ -148,9 +146,7 @@ function getPrimaryActionMeta(download: DownloadListItem): {
     case "failed":
       return {
         icon: <RotateCcw className="h-4 w-4" />,
-        label: download.sourceUrl
-          ? `Retry task ${download.id}`
-          : `Retry unavailable for task ${download.id}`,
+        label: download.sourceUrl ? `Retry task ${download.id}` : `Retry unavailable for task ${download.id}`,
       };
   }
 }
@@ -170,10 +166,8 @@ function getCopyActionLabel(download: DownloadListItem): string {
 }
 
 function getPreviewSrc(download: DownloadListItem): string | null {
-  if (
-    !download.absolutePath ||
-    (download.status !== "succeeded" && download.status !== "skipped_existing")
-  ) {
+  if (download.metadata) return download.metadata.thumbnailUrl;
+  if (!download.absolutePath || (download.status !== "succeeded" && download.status !== "skipped_existing")) {
     return null;
   }
 
@@ -193,7 +187,7 @@ export function DownloadTaskCard({
   pendingAction,
 }: DownloadTaskCardProps) {
   const progressLabel = getProgressLabel(download);
-  const progressPercent = getProgressPercent(download) ?? 0;
+  const progressPercent = getProgressPercent(download);
   const primaryAction = getPrimaryActionMeta(download);
   const primaryActionDisabled =
     pendingAction === "primary" || isPrimaryActionDisabled(download, canUseNativeShell);
@@ -201,92 +195,101 @@ export function DownloadTaskCard({
   const previewSrc = useMemo(() => getPreviewSrc(download), [download]);
   const [hasPreviewError, setHasPreviewError] = useState(false);
   const isDeleteDisabled =
-    pendingAction === "delete" ||
-    download.status === "queued" ||
-    download.status === "running";
+    pendingAction === "delete" || download.status === "queued" || download.status === "running";
 
   useEffect(() => {
     setHasPreviewError(false);
   }, [previewSrc]);
 
   return (
-    <article className="wh-kinetic-card group min-h-[94px] rounded-[18px] border border-border bg-[var(--surface-deep)] px-4 py-3 hover:border-border-strong">
-      <div className="grid min-h-full grid-cols-[54px_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[74px_minmax(0,1fr)_118px] sm:gap-4">
-        <div className="h-[54px] w-[54px] shrink-0 overflow-hidden rounded-[10px] border border-border bg-[var(--surface)] sm:w-[74px]">
-          {previewSrc && !hasPreviewError ? (
-            <img
-              alt={`Downloaded wallpaper ${download.wallpaperId}`}
-              className="h-full w-full object-cover transition duration-700 ease-out group-hover:scale-[1.06]"
-              loading="lazy"
-              onError={() => setHasPreviewError(true)}
-              src={previewSrc}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-              <ImageIcon className="h-4 w-4" />
-              <span className="sr-only">Preview unavailable for {download.fileName}</span>
-            </div>
-          )}
+    <article className="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-4 border-b py-4 sm:grid-cols-[96px_minmax(0,1fr)_auto]">
+      <div className="wh-thumbnail">
+        {previewSrc && !hasPreviewError ? (
+          <img
+            alt={`Downloaded wallpaper ${download.wallpaperId}`}
+            className="size-full object-cover"
+            loading="lazy"
+            onError={() => setHasPreviewError(true)}
+            src={previewSrc}
+          />
+        ) : (
+          <>
+            <ImageIcon className="size-4" />
+            <span className="sr-only">Preview unavailable for {download.fileName}</span>
+          </>
+        )}
+      </div>
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap justify-between gap-2">
+          <h2 className="truncate font-medium" title={download.fileName}>
+            {download.fileName}
+          </h2>
+          <span className={statusTextClasses[download.status]}>{formatStatus(download.status)}</span>
         </div>
-
-        <div className="min-w-0 space-y-3">
-          <div className="grid grid-cols-1 items-start gap-1 sm:grid-cols-[minmax(0,1fr)_70px] sm:gap-3">
-            <div className="min-w-0">
-              <h4 className="truncate text-[14px] font-semibold leading-5 text-foreground">{download.fileName}</h4>
-              <p className="mt-1 truncate text-[12px] leading-4 text-muted-foreground">
-                {download.status === "failed" && download.failureReason ? download.failureReason : progressLabel}
-              </p>
-            </div>
-            <div className="text-left sm:text-right">
-              <span className={`text-[13px] font-semibold ${statusTextClasses[download.status]}`}>{formatStatus(download.status)}</span>
-              <p className="mt-1 text-[11px] text-muted-foreground">{getTaskDetailLabel(download)}</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-[minmax(0,1fr)_44px] items-center gap-3">
-            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface)]">
-              <div
-                className={`h-full rounded-full transition-[width] duration-500 ease-out ${getProgressBarClass(download.status)}`}
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-            <span className="text-right text-[12px] font-medium text-muted-foreground">{progressPercent}%</span>
-          </div>
+        <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+          <span>#{download.wallpaperId}</span>
+          {download.metadata && <span>{download.metadata.resolution} · {formatBytes(download.metadata.totalBytes)}</span>}
+          {download.createdAt && <time dateTime={download.createdAt}>{new Date(download.createdAt).toLocaleString()}</time>}
+          <span className="truncate" title={download.absolutePath ?? download.relativeFilePath}>
+            {download.relativeFilePath}
+          </span>
         </div>
-
-        <div className="col-span-2 flex items-center justify-end gap-2 opacity-100 transition group-hover:opacity-100 sm:col-span-1">
-          <button
-            aria-label={primaryAction.label}
-            className="wh-icon-button h-8 w-8"
-            disabled={primaryActionDisabled}
-            onClick={() => onPrimaryAction(download)}
-            type="button"
-          >
-            {primaryAction.icon}
-          </button>
-          <button
-            aria-label={getCopyActionLabel(download)}
-            className="wh-icon-button h-8 w-8"
-            disabled={copyActionDisabled}
-            onClick={() => onCopyPath(download)}
-            type="button"
-          >
-            <Copy className="h-4 w-4" />
-          </button>
-          <button
-            aria-label={`Delete task ${download.id}`}
-            className="wh-icon-button h-8 w-8"
-            disabled={isDeleteDisabled}
-            onClick={() => onDelete(download)}
-            type="button"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+        {download.failureReason && (
+          <p className="wrap-anywhere text-xs text-destructive">{download.failureReason}</p>
+        )}
+        <div
+          className="wh-track"
+          role="progressbar"
+          aria-label={download.fileName}
+          aria-valuenow={progressPercent ?? undefined}
+        >
+          <div
+            className={getProgressBarClass(download.status)}
+            style={{ transform: `scaleX(${(progressPercent ?? 0) / 100})` }}
+          />
         </div>
-
-        <div className="sr-only">
-          <span>{download.relativeFilePath}</span>
+        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+          <span>{progressLabel}</span>
+          <span>{getTaskDetailLabel(download)}</span>
+          {progressPercent !== null && <span className="ml-auto">{progressPercent}%</span>}
         </div>
+      </div>
+      <div className="col-span-2 flex justify-end gap-2 sm:col-span-1">
+        {download.createdAt && download.sourceUrl && (
+          <a href={download.sourceUrl} target="_blank" rel="noreferrer" className="wh-chip">
+            <ExternalLink />打开原图
+          </a>
+        )}
+        {(!download.createdAt || download.status === "failed") && <button
+          title={primaryAction.label}
+          aria-label={primaryAction.label}
+          className="wh-icon-button h-8 w-8"
+          disabled={primaryActionDisabled}
+          onClick={() => onPrimaryAction(download)}
+          type="button"
+        >
+          {primaryAction.icon}
+        </button>}
+        {!download.createdAt && <button
+          title={getCopyActionLabel(download)}
+          aria-label={getCopyActionLabel(download)}
+          className="wh-icon-button h-8 w-8"
+          disabled={copyActionDisabled}
+          onClick={() => onCopyPath(download)}
+          type="button"
+        >
+          <Copy className="h-4 w-4" />
+        </button>}
+        <button
+          title="Delete task"
+          aria-label={`Delete task ${download.id}`}
+          className="wh-icon-button h-8 w-8"
+          disabled={isDeleteDisabled}
+          onClick={() => onDelete(download)}
+          type="button"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
       </div>
     </article>
   );

@@ -10,20 +10,17 @@ import {
   ShieldCheck,
   TestTube2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
-import {
-  diagnoseWallhavenAccess,
-  loadSettings,
-  saveSettings,
-} from "@/application/settings/settings-service";
+import { diagnoseWallhavenAccess, loadSettings, saveSettings } from "@/application/settings/settings-service";
 import type {
   DownloadDirectorySettings,
   NetworkProxyScheme,
   SettingsPreferences,
 } from "@/application/settings/settings.types";
+import { EmptyState } from "@/components/empty-state";
 import { ErrorState } from "@/components/error-state";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { PageHeading } from "@/components/page-heading";
@@ -31,7 +28,6 @@ import { Button } from "@/components/ui/button";
 import { useUiShellStore } from "@/features/shell/ui-shell-store";
 import { writeClipboardText } from "@/infrastructure/browser/clipboard";
 import { chooseDirectory, revealPath } from "@/infrastructure/tauri/native-shell";
-import { cn } from "@/lib/utils";
 
 const settingsSchema = z.object({
   wallhavenKey: z.string().max(512, "WALLHAVEN_KEY is unexpectedly long."),
@@ -113,39 +109,32 @@ function Toggle({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <div className="wh-kinetic-card flex min-h-[56px] items-center justify-between gap-4 rounded-[16px] border border-border bg-[var(--surface-deep)] px-4">
-      <div className="min-w-0">
-        <p className="truncate text-[13px] font-semibold text-foreground">{label}</p>
-        <p className="truncate text-[12px] text-muted-foreground">{description}</p>
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <p className="font-medium">{label}</p>
+        <p className="text-xs text-muted-foreground">{description}</p>
       </div>
       <button
         aria-checked={checked}
         aria-label={label}
-        className={cn(
-          "relative h-[22px] w-10 shrink-0 rounded-full transition duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60",
-          checked ? "bg-[var(--switch-track-on)]" : "bg-[var(--switch-track-off)]",
-        )}
+        className="wh-switch"
         disabled={disabled}
         onClick={() => onChange(!checked)}
         role="switch"
         type="button"
       >
-        <span
-          className={cn(
-            "absolute top-[3px] h-4 w-4 rounded-full transition duration-150",
-            checked ? "left-[21px] bg-primary" : "left-[3px] bg-muted-foreground",
-          )}
-        />
+        <span />
       </button>
     </div>
   );
 }
 
 function Spinner() {
-  return <LoaderCircle className="h-4 w-4 animate-spin" />;
+  return <LoaderCircle className="wh-skeleton size-4" />;
 }
 
-export function SettingsPage() {
+export function SettingsPage({ active = true, appearance }: { active?: boolean; appearance?: ReactNode }) {
+  const [retry, setRetry] = useState(0);
   const { formState, handleSubmit, register, reset, setValue, watch } = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
     defaultValues: {
@@ -210,7 +199,11 @@ export function SettingsPage() {
     return () => {
       isActive = false;
     };
-  }, [reset]);
+  }, [reset, retry]);
+
+  useEffect(() => {
+    if (!active) setShowApiKey(false);
+  }, [active]);
 
   const values = watch();
   const trimmedDirectory = values.customDownloadDirectoryPath.trim();
@@ -224,8 +217,9 @@ export function SettingsPage() {
     ? "Proxy address must be host:port without a scheme"
     : formState.errors.networkProxyAddress?.message;
   const isStorageReadOnly = storageUnavailableReason !== null;
-  const isEditingDisabled =
-    isLoading || formState.isSubmitting || loadError !== null || isStorageReadOnly;
+  const isEditingDisabled = isLoading || formState.isSubmitting || loadError !== null || isStorageReadOnly;
+  const browserManaged = downloadDirectory?.managedByBrowser;
+  const directoryDisabled = isEditingDisabled || browserManaged;
   const isSaveDisabled =
     isLoading ||
     formState.isSubmitting ||
@@ -243,13 +237,24 @@ export function SettingsPage() {
     const isUsingDefaultDirectory = trimmedDirectory.length === 0;
 
     return {
-      effectiveDirectoryPath: isUsingDefaultDirectory ? downloadDirectory.defaultDirectoryPath : trimmedDirectory,
+      effectiveDirectoryPath: isUsingDefaultDirectory
+        ? downloadDirectory.defaultDirectoryPath
+        : trimmedDirectory,
       defaultDirectoryPath: downloadDirectory.defaultDirectoryPath,
       modeLabel: isUsingDefaultDirectory ? "App default directory" : "Custom directory",
-      proxyLabel: trimmedProxyAddress ? `${proxyLabels[values.networkProxyScheme]} · ${trimmedProxyAddress}` : "Direct connection",
+      proxyLabel: trimmedProxyAddress
+        ? `${proxyLabels[values.networkProxyScheme]} · ${trimmedProxyAddress}`
+        : "Direct connection",
       hasWarning: Boolean(directoryError || proxyAddressError),
     };
-  }, [directoryError, downloadDirectory, proxyAddressError, trimmedDirectory, trimmedProxyAddress, values.networkProxyScheme]);
+  }, [
+    directoryError,
+    downloadDirectory,
+    proxyAddressError,
+    trimmedDirectory,
+    trimmedProxyAddress,
+    values.networkProxyScheme,
+  ]);
 
   const preferences: SettingsPreferences = {
     launchAtLogin: values.launchAtLogin,
@@ -260,9 +265,11 @@ export function SettingsPage() {
   const settingsFooterMessage =
     storageUnavailableReason ??
     (isLoading ? "Loading saved configuration..." : "Settings affect future tasks immediately after save.");
-  const securitySummary = isStorageReadOnly
-    ? "Desktop settings storage is unavailable in this web preview; API key persistence is disabled until the app runs inside Tauri."
-    : "API key is masked in UI and persisted through the Tauri Store settings file.";
+  const securitySummary = browserManaged
+    ? "API Key 仅保存在当前浏览器的 localStorage，不会写入代码或桌面文件。"
+    : isStorageReadOnly
+      ? "Desktop settings storage is unavailable in this web preview; API key persistence is disabled until the app runs inside Tauri."
+      : "API key is masked in UI and persisted through the Tauri Store settings file.";
 
   const clearInlineFeedback = () => {
     setSaveFeedback(null);
@@ -280,7 +287,9 @@ export function SettingsPage() {
 
     try {
       const selectedPath = await chooseDirectory(
-        trimmedDirectory || effectiveDestination?.effectiveDirectoryPath || downloadDirectory?.effectiveDirectoryPath,
+        trimmedDirectory ||
+          effectiveDestination?.effectiveDirectoryPath ||
+          downloadDirectory?.effectiveDirectoryPath,
       );
 
       if (!selectedPath) {
@@ -493,7 +502,8 @@ export function SettingsPage() {
   const resetCacheEstimate = () => {
     setConfirm({
       title: "Reset cache estimate?",
-      description: "No cache deletion command exists yet. This only resets the displayed cache estimate; downloaded wallpaper originals stay in place.",
+      description:
+        "No cache deletion command exists yet. This only resets the displayed cache estimate; downloaded wallpaper originals stay in place.",
       confirmLabel: "Reset estimate",
       onConfirm: () => {
         setIsResettingCacheEstimate(true);
@@ -509,7 +519,7 @@ export function SettingsPage() {
     });
   };
 
-  const onSubmit = handleSubmit(async (formValues) => {
+  const submit = handleSubmit(async (formValues) => {
     if (loadError || storageUnavailableReason || directoryError || proxyAddressError) {
       return;
     }
@@ -537,6 +547,8 @@ export function SettingsPage() {
         networkProxyAddress: snapshot.networkProxy?.address ?? "",
         ...snapshot.preferences,
       });
+      useUiShellStore.setState({ confirmFailedTaskRemoval: snapshot.preferences.confirmBeforeDelete });
+      setShowApiKey(false);
       setDownloadDirectory(snapshot.downloadDirectory);
       setStorageUnavailableReason(snapshot.storageUnavailableReason ?? null);
       setSaveFeedback({
@@ -556,320 +568,287 @@ export function SettingsPage() {
       });
     }
   });
+  const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSaveDisabled) return;
+    if (formState.defaultValues?.wallhavenKey && !values.wallhavenKey.trim()) {
+      setConfirm({
+        title: "Clear API key?",
+        description: "Saving will remove the stored API key and apply your other changes.",
+        confirmLabel: "Clear and save",
+        onConfirm: () => {
+          void submit();
+        },
+      });
+      return;
+    }
+    void submit();
+  };
+
   const headingBadge = isLoading
     ? { label: "Loading settings", tone: "info" as const }
     : loadError
       ? { label: "Settings unavailable", tone: "error" as const }
       : isStorageReadOnly
         ? { label: "Settings preview", tone: "warning" as const }
-      : formState.isSubmitting
-        ? { label: "Saving settings", tone: "info" as const }
-        : formState.isDirty
-          ? { label: "Unsaved changes", tone: "warning" as const }
-          : { label: "Settings loaded", tone: "success" as const };
+        : formState.isSubmitting
+          ? { label: "Saving settings", tone: "info" as const }
+          : formState.isDirty
+            ? { label: "Unsaved changes", tone: "warning" as const }
+            : { label: "Settings loaded", tone: "success" as const };
 
   return (
-    <section className="space-y-6">
-      <PageHeading
-        badge={headingBadge.label}
-        badgeTone={headingBadge.tone}
-        description="API key, downloads, proxy, cache, and deletion safety."
-        eyebrow="Application settings"
-        title="Settings"
-      />
-
-      <div className="wh-dense-bento grid grid-cols-1 items-start gap-[22px] min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(320px,452px)] min-[1440px]:gap-[30px]">
-        <form className="app-panel min-h-0 space-y-6 p-5 min-[900px]:p-[30px] min-[1280px]:min-h-[640px]" onSubmit={onSubmit}>
-          <section aria-labelledby="wallhaven-access-heading" className="space-y-4">
-            <div>
-              <h3 className="text-[20px] font-semibold leading-7 text-foreground" id="wallhaven-access-heading">
-                Wallhaven Access
-              </h3>
-              <p className="text-[13px] leading-6 text-muted-foreground">
-                API key is masked by default and stored through the desktop settings layer.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[124px_minmax(0,1fr)] md:gap-4">
-              <label className="text-[13px] font-semibold text-foreground" htmlFor="wallhavenKey">
-                API Key
-              </label>
-              <div className="relative">
-                <input
-                  autoComplete="off"
-                  className="wh-control h-[42px] w-full pr-[92px] text-[13px]"
-                  id="wallhavenKey"
-                  placeholder="Paste WALLHAVEN_KEY"
-                  spellCheck={false}
-                  type={showApiKey ? "text" : "password"}
-                  disabled={isEditingDisabled}
-                  {...register("wallhavenKey", { onChange: clearInlineFeedback })}
-                />
-                <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
-                  <button
-                    aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                    className="wh-icon-button h-8 w-8"
-                    onClick={() => setShowApiKey((current) => !current)}
-                    type="button"
-                  >
-                    {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                  <button
-                    aria-label="Validate key"
-                    className="wh-icon-button h-8 w-8"
-                    disabled={isValidatingKey || isEditingDisabled}
-                    onClick={validateApiKey}
-                    type="button"
-                  >
-                    {isValidatingKey ? <Spinner /> : <ShieldCheck className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-            <p
-              aria-live="polite"
-              className={cn("text-[12px] md:pl-[140px]", apiKeyStatus?.tone === "error" ? "text-destructive" : "text-muted-foreground")}
-            >
-              {apiKeyStatus?.message ?? "Empty value clears the local key. Full key is never written to UI logs."}
-            </p>
-          </section>
-
-          <section aria-labelledby="download-directory-heading" className="space-y-4 border-t border-border pt-6">
-            <div>
-              <h3 className="text-[20px] font-semibold leading-7 text-foreground" id="download-directory-heading">
-                Download Directory
-              </h3>
-              <p className="text-[13px] leading-6 text-muted-foreground">
-                Changing this path affects future downloads only. Existing Gallery records keep their archived file paths.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[124px_minmax(0,1fr)_96px] md:gap-4">
-              <label className="text-[13px] font-semibold text-foreground" htmlFor="customDownloadDirectoryPath">
-                Download path
-              </label>
-              <input
-                autoComplete="off"
-                className={cn(
-                  "wh-control h-[42px] w-full text-[13px]",
-                  directoryError ? "border-destructive/70 focus:border-destructive" : "",
-                )}
-                id="customDownloadDirectoryPath"
-                placeholder="/Users/you/Pictures/Wallhaven"
-                spellCheck={false}
-                type="text"
-                disabled={isEditingDisabled}
-                {...register("customDownloadDirectoryPath", { onChange: clearInlineFeedback })}
-              />
-              <Button
-                className="h-[42px] rounded-[14px]"
-                disabled={isEditingDisabled || isChoosingDirectory}
-                onClick={handleChooseDirectory}
-                type="button"
-                variant="outline"
-              >
-                <FolderOpen className="h-4 w-4" />
-                {isChoosingDirectory ? "Choosing" : "Choose"}
-              </Button>
-            </div>
-            {directoryError ? (
-              <p className="text-[12px] text-destructive md:pl-[140px]" role="alert">
-                {directoryError}
-              </p>
-            ) : null}
-            <div className="md:pl-[140px]">
-              <Button
-                className="h-10 rounded-[14px]"
-                disabled={isEditingDisabled || !hasCustomDirectoryOverride}
-                onClick={() => {
-                  setValue("customDownloadDirectoryPath", "", { shouldDirty: true, shouldTouch: true });
-                  clearInlineFeedback();
-                }}
-                type="button"
-                variant="ghost"
-              >
-                <RefreshCcw className="h-4 w-4" />
-                Use app default directory
-              </Button>
-            </div>
-          </section>
-
-          <section aria-labelledby="network-heading" className="space-y-4 border-t border-border pt-6">
-            <div>
-              <h3 className="text-[20px] font-semibold leading-7 text-foreground" id="network-heading">
-                Network Proxy
-              </h3>
-              <p className="text-[13px] leading-6 text-muted-foreground">
-                Leave address empty for direct Wallhaven API access.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-[124px_244px_minmax(0,1fr)_116px] md:gap-4">
-              <span className="text-[13px] font-semibold text-foreground">Protocol</span>
-              <div className="wh-control grid h-[42px] grid-cols-3 overflow-hidden p-0">
-                {proxyOptions.map((option) => (
-                  <button
-                    aria-pressed={values.networkProxyScheme === option.value}
-                    className={cn(
-                      "text-[13px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60",
-                      values.networkProxyScheme === option.value ? "wh-selected-surface text-foreground" : "text-muted-foreground hover:text-foreground",
-                    )}
-                    key={option.value}
+    <section className="mx-auto max-w-6xl space-y-4">
+      <PageHeading title="Settings" badge={headingBadge.label} badgeTone={headingBadge.tone} />
+      {isLoading && <LoadingSkeleton label="Loading settings…" />}
+      {loadError && (
+        <ErrorState message={loadError} title="Storage unavailable" onRetry={() => setRetry((n) => n + 1)} />
+      )}
+      {storageUnavailableReason && (
+        <div className="app-panel p-4 text-muted-foreground" role="status">
+          <p className="font-medium text-warning">Desktop settings preview</p>
+          <p>{storageUnavailableReason}</p>
+        </div>
+      )}
+      {!isLoading && (
+        <form onSubmit={onSubmit} className="space-y-4">
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="wh-settings min-w-0 divide-y">
+              <section aria-labelledby="wallhaven-access-heading">
+                <h2 id="wallhaven-access-heading">Wallhaven Access</h2>
+                <label htmlFor="wallhavenKey">API Key</label>
+                <div className="relative">
+                  <input
+                    autoComplete="off"
+                    className="wh-control pr-24"
+                    id="wallhavenKey"
+                    placeholder="Optional API key"
+                    spellCheck={false}
+                    type={showApiKey ? "text" : "password"}
                     disabled={isEditingDisabled}
-                    onClick={() => {
-                      setValue("networkProxyScheme", option.value, { shouldDirty: true, shouldTouch: true });
-                      clearInlineFeedback();
-                    }}
-                    type="button"
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <input
-                autoComplete="off"
-                aria-label="Proxy address"
-                className={cn(
-                  "wh-control h-[42px] w-full text-[13px]",
-                  proxyAddressError ? "border-destructive/70 focus:border-destructive" : "",
-                )}
-                placeholder="127.0.0.1:7897"
-                spellCheck={false}
-                type="text"
-                disabled={isEditingDisabled}
-                {...register("networkProxyAddress", { onChange: clearInlineFeedback })}
-              />
-              <Button className="h-[42px] rounded-[14px]" disabled={isTestingProxy || isEditingDisabled} onClick={testProxy} type="button" variant="outline">
-                {isTestingProxy ? <Spinner /> : <TestTube2 className="h-4 w-4" />}
-                Test
-              </Button>
-            </div>
-            <p
-              aria-live="polite"
-              className={cn("text-[12px] md:pl-[140px]", proxyAddressError || proxyStatus?.tone === "error" ? "text-destructive" : "text-muted-foreground")}
-              role={proxyAddressError ? "alert" : undefined}
-            >
-              {proxyAddressError ?? proxyStatus?.message ?? "Proxy validation runs before future Search and Download requests use this setting."}
-            </p>
-          </section>
-
-          <section aria-labelledby="advanced-heading" className="space-y-4 border-t border-border pt-6">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <h3 className="text-[20px] font-semibold leading-7 text-foreground" id="advanced-heading">
-                  Advanced
-                </h3>
-                <p className="text-[13px] leading-6 text-muted-foreground">Deletion prompts and the local cache estimate.</p>
-              </div>
-              <Button className="h-10 rounded-[14px]" disabled={isResettingCacheEstimate || isEditingDisabled || !canResetCacheEstimate} onClick={resetCacheEstimate} type="button" variant="outline">
-                {isResettingCacheEstimate ? <Spinner /> : <RefreshCcw className="h-4 w-4" />}
-                Reset cache meter
-              </Button>
-            </div>
-
-            <div className="grid max-w-[420px] grid-cols-1 gap-3">
-              <Toggle
-                checked={preferences.confirmBeforeDelete}
-                description="Protect local files"
-                disabled={isEditingDisabled}
-                label="Ask before deleting"
-                onChange={(checked) => setValue("confirmBeforeDelete", checked, { shouldDirty: true, shouldTouch: true })}
-              />
-            </div>
-          </section>
-
-          {storageUnavailableReason ? (
-            <div className="rounded-[16px] border border-border px-4 py-3 text-[13px] leading-6 wh-soft-warning" role="status">
-              <p className="font-semibold text-foreground">Desktop settings preview</p>
-              <p className="text-muted-foreground">{storageUnavailableReason}</p>
-            </div>
-          ) : null}
-
-          {loadError ? <ErrorState message={loadError} /> : null}
-
-          <div className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 rounded-[16px] border border-border bg-[var(--surface-deep)] px-5 py-3">
-            <p
-              aria-live="polite"
-              className={cn(
-                "text-[13px] font-medium",
-                saveFeedback?.tone === "error" ? "text-destructive" : saveFeedback?.tone === "success" ? "text-emerald-300" : "text-muted-foreground",
-              )}
-            >
-              {saveFeedback?.message ?? settingsFooterMessage}
-            </p>
-            <Button className="h-11 rounded-[14px]" disabled={isSaveDisabled} type="submit">
-              {formState.isSubmitting ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}
-              Save settings
-            </Button>
-          </div>
-        </form>
-
-        <aside aria-label="Effective destination" className="app-panel min-h-0 p-5 min-[900px]:p-[30px] min-[1280px]:min-h-[640px]">
-          {!downloadDirectory && !loadError ? <LoadingSkeleton label="Loading storage details..." /> : null}
-          {!downloadDirectory && loadError ? (
-            <ErrorState message="Settings failed to load, so storage summary is unavailable." title="Storage unavailable" />
-          ) : null}
-
-          {effectiveDestination ? (
-            <div className="space-y-6">
-              <div className={cn("rounded-[18px] p-5", effectiveDestination.hasWarning ? "wh-soft-warning" : "wh-soft-primary")}>
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">Next downloads</p>
-                    <h3 className="mt-2 text-[20px] font-semibold leading-7 text-foreground">Effective Destination</h3>
+                    {...register("wallhavenKey", { onChange: clearInlineFeedback })}
+                  />
+                  <div className="absolute right-1 top-1 flex items-center gap-1">
+                    <button
+                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                      title={showApiKey ? "Hide API key" : "Show API key"}
+                      className="wh-icon-button size-8"
+                      disabled={isEditingDisabled}
+                      onClick={() => setShowApiKey((current) => !current)}
+                      type="button"
+                    >
+                      {showApiKey ? <EyeOff /> : <Eye />}
+                    </button>
+                    <button
+                      aria-label="Validate key"
+                      title="Validate key"
+                      className="wh-icon-button size-8"
+                      disabled={isValidatingKey || isEditingDisabled}
+                      onClick={validateApiKey}
+                      type="button"
+                    >
+                      {isValidatingKey ? <Spinner /> : <ShieldCheck />}
+                    </button>
                   </div>
-                  {formState.isDirty ? (
-                    <span className="wh-soft-warning rounded-full px-3 py-1 text-[12px] font-semibold">
-                      Unsaved changes
-                    </span>
-                  ) : null}
                 </div>
-                <code className="mt-5 block break-all rounded-[14px] border border-border bg-[var(--surface-deep)] px-4 py-4 text-[13px] leading-6 text-foreground">
-                  {effectiveDestination.effectiveDirectoryPath}
-                </code>
-              </div>
-
-              {[
-                ["Mode", effectiveDestination.modeLabel],
-                ["Default app directory", effectiveDestination.defaultDirectoryPath],
-                ["Gallery compatibility", "Existing SQLite records keep their saved relative and absolute file paths."],
-                ["Proxy", effectiveDestination.proxyLabel],
-                ["Cache", `${formatBytes(values.cacheSizeBytes)} · meter reset never removes downloaded wallpaper originals.`],
-                ["Security", securitySummary],
-              ].map(([label, value]) => (
-                <div className="rounded-[16px] border border-border bg-[var(--surface-deep)] px-4 py-4" key={label}>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">{label}</p>
-                  <p className="mt-2 break-words text-[13px] font-medium leading-6 text-foreground">{value}</p>
+                {formState.errors.wallhavenKey && (
+                  <p role="alert" className="text-destructive">
+                    {formState.errors.wallhavenKey.message}
+                  </p>
+                )}
+                <p aria-live="polite" data-tone={apiKeyStatus?.tone}>
+                  {apiKeyStatus?.message ??
+                    (values.wallhavenKey
+                      ? "Clear the field and save to remove the key."
+                      : "Enter a key to access authenticated searches.")}
+                </p>
+              </section>
+              <section aria-labelledby="download-directory-heading">
+                <h2 id="download-directory-heading">Download Directory</h2>
+                {browserManaged && <p>目录设置仅桌面端可用，文件由浏览器保存。</p>}
+                <label htmlFor="customDownloadDirectoryPath">Download path</label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    autoComplete="off"
+                    className="wh-control flex-[1_1_192px]"
+                    aria-invalid={!!directoryError}
+                    id="customDownloadDirectoryPath"
+                    placeholder={browserManaged ? "浏览器下载目录" : "App default directory"}
+                    spellCheck={false}
+                    disabled={directoryDisabled}
+                    {...register("customDownloadDirectoryPath", { onChange: clearInlineFeedback })}
+                  />
+                  <Button
+                    disabled={directoryDisabled || isChoosingDirectory}
+                    onClick={handleChooseDirectory}
+                    type="button"
+                    variant="outline"
+                  >
+                    <FolderOpen />
+                    {isChoosingDirectory ? "Choosing" : "Choose"}
+                  </Button>
                 </div>
-              ))}
-
-              <div className="grid grid-cols-2 gap-3">
+                {directoryError && (
+                  <p className="text-destructive" role="alert">
+                    {directoryError}
+                  </p>
+                )}
                 <Button
-                  className="h-10 rounded-[14px]"
+                  size="sm"
+                  disabled={directoryDisabled || !hasCustomDirectoryOverride}
                   onClick={() => {
-                    void handleCopyEffectiveDirectory();
+                    setValue("customDownloadDirectoryPath", "", { shouldDirty: true, shouldTouch: true });
+                    clearInlineFeedback();
                   }}
                   type="button"
                   variant="ghost"
                 >
-                  <Copy className="h-4 w-4" />
-                  Copy path
+                  <RefreshCcw />
+                  Use app default directory
                 </Button>
-                <Button
-                  className="h-10 rounded-[14px]"
-                  disabled={!effectiveDestination || effectiveDestination.hasWarning || isRevealingDirectory || isStorageReadOnly}
-                  onClick={handleRevealDirectory}
-                  type="button"
-                  variant="ghost"
+              </section>
+              <section aria-labelledby="network-heading">
+                <h2 id="network-heading">Network Proxy</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="wh-segments" role="group" aria-label="Protocol">
+                    {proxyOptions.map((option) => (
+                      <button
+                        aria-pressed={values.networkProxyScheme === option.value}
+                        className="px-2"
+                        key={option.value}
+                        disabled={directoryDisabled}
+                        onClick={() => {
+                          setValue("networkProxyScheme", option.value, {
+                            shouldDirty: true,
+                            shouldTouch: true,
+                          });
+                          clearInlineFeedback();
+                        }}
+                        type="button"
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    autoComplete="off"
+                    aria-label="Proxy address"
+                    aria-invalid={!!proxyAddressError}
+                    className="wh-control flex-[1_1_160px]"
+                    placeholder="127.0.0.1:7897"
+                    spellCheck={false}
+                    disabled={directoryDisabled}
+                    {...register("networkProxyAddress", { onChange: clearInlineFeedback })}
+                  />
+                  <Button
+                    disabled={isTestingProxy || isEditingDisabled}
+                    onClick={testProxy}
+                    type="button"
+                    variant="outline"
+                  >
+                    {isTestingProxy ? <Spinner /> : <TestTube2 />}Test
+                  </Button>
+                </div>
+                <p
+                  aria-live="polite"
+                  data-tone={proxyAddressError ? "error" : proxyStatus?.tone}
+                  role={proxyAddressError ? "alert" : undefined}
                 >
-                  <FolderOpen className="h-4 w-4" />
-                  {isRevealingDirectory ? "Revealing" : "Reveal"}
+                  {proxyAddressError ??
+                    proxyStatus?.message ??
+                    (browserManaged ? "自定义代理仅桌面端可用，可测试当前网络连接。" : "Leave the address empty for a direct connection.")}
+                </p>
+              </section>
+              <section aria-labelledby="advanced-heading">
+                <h2 id="advanced-heading">Advanced</h2>
+                {appearance}
+                <Toggle
+                  checked={preferences.confirmBeforeDelete}
+                  disabled={isEditingDisabled}
+                  label="Ask before deleting"
+                  description="Also confirm removal of failed tasks. File deletion always requires confirmation."
+                  onChange={(checked) =>
+                    setValue("confirmBeforeDelete", checked, { shouldDirty: true, shouldTouch: true })
+                  }
+                />
+                <Button
+                  disabled={isResettingCacheEstimate || directoryDisabled || !canResetCacheEstimate}
+                  onClick={resetCacheEstimate}
+                  type="button"
+                  variant="outline"
+                >
+                  {isResettingCacheEstimate ? <Spinner /> : <RefreshCcw />}Reset cache meter
                 </Button>
-              </div>
+              </section>
             </div>
-          ) : null}
-        </aside>
-      </div>
+            <aside
+              aria-label="Effective destination"
+              className="app-panel min-w-0 space-y-4 p-4 xl:sticky xl:top-0"
+            >
+              {browserManaged ? (
+                <>
+                  <h2 className="text-base font-semibold">浏览器本地设置</h2>
+                  <p>API Key 仅保存在此浏览器的 localStorage。搜索和验证时会随请求发给 Wallhaven。</p>
+                  <p>无需 API Key 即可搜索 SFW。搜索 NSFW 需要有效的 API Key。</p>
+                  <p>下载目录和保存提示由浏览器管理。</p>
+                </>
+              ) : effectiveDestination ? (
+                <>
+                  <h2 className="text-base font-semibold">Effective destination</h2>
+                  <code className="block wrap-anywhere">{effectiveDestination.effectiveDirectoryPath}</code>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={handleCopyEffectiveDirectory} type="button" variant="outline">
+                      <Copy />
+                      Copy path
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={effectiveDestination.hasWarning || isRevealingDirectory || isStorageReadOnly}
+                      onClick={handleRevealDirectory}
+                      type="button"
+                      variant="outline"
+                    >
+                      <FolderOpen />
+                      {isRevealingDirectory ? "Revealing" : "Reveal"}
+                    </Button>
+                  </div>
+                  <dl className="space-y-3 border-t pt-4">
+                    {[
+                      ["Mode", effectiveDestination.modeLabel],
+                      ["Default app directory", effectiveDestination.defaultDirectoryPath],
+                      ["Proxy", effectiveDestination.proxyLabel],
+                      [
+                        "Cache estimate",
+                        `${formatBytes(values.cacheSizeBytes)} · meter reset never removes downloaded wallpaper originals.`,
+                      ],
+                      ["Security", securitySummary],
+                    ].map(([label, value]) => (
+                      <div key={label}>
+                        <dt className="text-xs text-muted-foreground">{label}</dt>
+                        <dd className="wrap-anywhere">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              ) : (
+                <EmptyState title="Settings failed to load, so storage summary is unavailable." />
+              )}
+            </aside>
+          </div>
+          <div className="app-panel wh-sticky">
+            <p
+              aria-live="polite"
+              className="min-w-0 flex-1 wrap-anywhere text-xs text-muted-foreground"
+              data-tone={saveFeedback?.tone}
+            >
+              {saveFeedback?.message ?? (isStorageReadOnly ? "Read-only preview" : settingsFooterMessage)}
+            </p>
+            <Button disabled={isSaveDisabled} type="submit">
+              {formState.isSubmitting ? <Spinner /> : <CheckCircle2 />}Save settings
+            </Button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

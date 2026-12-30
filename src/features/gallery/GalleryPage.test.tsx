@@ -86,6 +86,7 @@ import userEvent from "@testing-library/user-event"
 import type { GalleryListResponse } from "@/application/gallery/gallery.types"
 import { useUiShellStore } from "@/features/shell/ui-shell-store"
 
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { GalleryPage } from "./GalleryPage"
 
 function formatGalleryDate(date: Date): string {
@@ -311,7 +312,7 @@ describe("GalleryPage", () => {
     const listButton = screen.getByRole("button", { name: /List view/i })
 
     expect(gridButton).toHaveAttribute("aria-pressed", "true")
-    expect(gridButton).toHaveClass("wh-selected-surface")
+    expect(screen.getAllByRole("article")[0]).toHaveAttribute("data-view", "grid")
     expect(listButton).toHaveAttribute("aria-pressed", "false")
 
     await user.click(listButton)
@@ -319,7 +320,7 @@ describe("GalleryPage", () => {
     expect(useUiShellStore.getState().galleryView).toBe("list")
     expect(gridButton).toHaveAttribute("aria-pressed", "false")
     expect(listButton).toHaveAttribute("aria-pressed", "true")
-    expect(listButton).toHaveClass("wh-selected-surface")
+    expect(screen.getAllByRole("article")[0]).toHaveAttribute("data-view", "list")
   })
 
   it("opens a preview lightbox for the selected local wallpaper", async () => {
@@ -546,15 +547,33 @@ describe("GalleryPage", () => {
     vi.mocked(loadInitialGalleryItems).mockResolvedValue(sampleResponse)
     vi.mocked(deleteGalleryItem).mockResolvedValue({ wallpaperId: "kxpkmm" })
 
-    render(<GalleryPage />)
+    render(<><GalleryPage /><ConfirmDialog /></>)
 
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: /^Delete$/i }))
 
+    expect(deleteGalleryItem).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Delete wallpaper" }))
     expect(deleteGalleryItem).toHaveBeenCalledWith({ wallpaperId: "kxpkmm" })
     await waitFor(() => {
       expect(useUiShellStore.getState().toasts[0]?.title).toBe("Wallpaper deleted")
     })
     expect(screen.queryAllByText("wallhaven-kxpkmm.jpg")).toHaveLength(0)
+  })
+
+  it("retries loading and filters the archive by tag, including list view", async () => {
+    vi.mocked(loadInitialGalleryItems)
+      .mockRejectedValueOnce(new Error("Archive not ready"))
+      .mockResolvedValue(sampleResponse)
+    render(<GalleryPage />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: "Retry" }))
+    await screen.findByText("Archive loaded")
+    await user.selectOptions(screen.getByLabelText("Sort gallery"), "recent")
+    expect(screen.getAllByRole("article")[0]).toHaveTextContent("space-4k-ultra.jpg")
+    await user.click(screen.getByRole("button", { name: "List view" }))
+    await user.type(screen.getByRole("searchbox"), "nature")
+    expect(screen.getAllByRole("article")).toHaveLength(1)
+    expect(screen.getByRole("article")).toHaveTextContent("wallhaven-kxpkmm.jpg")
   })
 })

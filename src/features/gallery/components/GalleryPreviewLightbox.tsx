@@ -15,15 +15,11 @@ type GalleryPreviewLightboxProps = {
   onView: (index: number) => void
 }
 
-export function GalleryPreviewLightbox({
-  items,
-  index,
-  open,
-  onClose,
-  onView,
-}: GalleryPreviewLightboxProps) {
+export function GalleryPreviewLightbox({ items, index, open, onClose, onView }: GalleryPreviewLightboxProps) {
   return (
     <Lightbox
+      animation={{ fade: 180, swipe: 200, easing: { fade: "ease-out", swipe: "ease-out" } }}
+      controller={{ closeOnBackdropClick: true, aria: true }}
       close={onClose}
       index={index}
       on={{

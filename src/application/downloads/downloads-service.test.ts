@@ -1,3 +1,4 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
 vi.mock("@/infrastructure/tauri/download-repository", () => ({
   deleteDownloadTask: vi.fn(),
   downloadWallpaper: vi.fn(),

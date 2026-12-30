@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react"
 import { useEffect, type MouseEvent } from "react"
 
 import type { SearchWallpaper } from "@/application/search/search.types"
+import { useModal } from "@/components/use-modal"
 import { ProxiedImage } from "@/components/proxied-image"
 
 type SearchPreviewLightboxProps = {
@@ -19,6 +20,7 @@ export function SearchPreviewLightbox({
   onClose,
   onView,
 }: SearchPreviewLightboxProps) {
+  const dialog = useModal(open)
   const wallpaper = wallpapers[index]
   const canGoPrevious = index > 0
   const canGoNext = index < wallpapers.length - 1
@@ -56,18 +58,22 @@ export function SearchPreviewLightbox({
   }
 
   return (
-    <div
+    <dialog
+      ref={dialog}
       aria-label={`Preview wallpaper ${wallpaper.id}`}
       aria-modal="true"
-      className="fixed inset-0 z-50 grid grid-rows-[72px_minmax(0,1fr)_84px] bg-[var(--overlay-backdrop)] backdrop-blur-xl"
+      className="wh-dialog wh-preview"
       data-testid="lightbox"
       role="dialog"
     >
-      <div className="flex items-center justify-between border-b border-white/10 px-8">
+      <div className="flex items-center justify-between px-4">
         <div className="min-w-0">
-          <p className="truncate text-[15px] font-semibold text-white">{wallpaper.id}</p>
-          <p className="mt-1 text-[12px] font-medium text-white/58">
-            {wallpaper.resolution} · {(wallpaper.fileSize / 1024 / 1024).toFixed(1)} MB · {wallpaper.purity.toUpperCase()}
+          <p title={wallpaper.id} className="truncate font-semibold">
+            {wallpaper.id}
+          </p>
+          <p className="mt-1 text-xs font-medium ">
+            {wallpaper.resolution} · {(wallpaper.fileSize / 1024 / 1024).toFixed(1)} MB ·{" "}
+            {wallpaper.purity.toUpperCase()}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -82,6 +88,8 @@ export function SearchPreviewLightbox({
             <ExternalLink className="h-4 w-4" />
           </a>
           <button
+            data-initial-focus
+            title="Close preview"
             aria-label="Close preview"
             className="wh-icon-button h-10 w-10"
             onClick={onClose}
@@ -93,11 +101,12 @@ export function SearchPreviewLightbox({
       </div>
 
       <div
-        className="grid min-h-0 grid-cols-[72px_minmax(0,1fr)_72px] items-center gap-4 px-6 py-5"
+        className="grid min-h-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-2 py-4"
         data-testid="lightbox-stage"
         onMouseDown={handleBackdropMouseDown}
       >
         <button
+          title="Previous wallpaper"
           aria-label="Previous wallpaper"
           className="wh-icon-button h-12 w-12 justify-self-center disabled:cursor-not-allowed disabled:opacity-40"
           disabled={!canGoPrevious}
@@ -108,18 +117,20 @@ export function SearchPreviewLightbox({
         </button>
 
         <div
-          className="flex h-full min-h-0 items-center justify-center overflow-hidden rounded-[18px] border border-white/10 bg-black/30"
+          className="flex h-full min-h-0 items-center justify-center relative overflow-hidden rounded-lg"
           data-testid="lightbox-image-backdrop"
           onMouseDown={handleBackdropMouseDown}
         >
           <ProxiedImage
-            alt={`Wallpaper ${wallpaper.id}`}
+            key={wallpaper.id}
+            alt={`Wallpaper ${wallpaper.id}, ${wallpaper.category}, ${wallpaper.resolution}`}
             className="max-h-full max-w-full object-contain"
             src={wallpaper.path}
           />
         </div>
 
         <button
+          title="Next wallpaper"
           aria-label="Next wallpaper"
           className="wh-icon-button h-12 w-12 justify-self-center disabled:cursor-not-allowed disabled:opacity-40"
           disabled={!canGoNext}
@@ -130,12 +141,14 @@ export function SearchPreviewLightbox({
         </button>
       </div>
 
-      <div className="flex items-center justify-between border-t border-white/10 px-8">
-        <p className="max-w-[70vw] truncate text-[12px] font-medium text-white/58">{wallpaper.path}</p>
-        <p className="text-[12px] font-semibold text-white/70">
+      <div className="flex items-center justify-between gap-4 px-4">
+        <p title={wallpaper.path} className="min-w-0 truncate text-xs font-medium">
+          {wallpaper.path}
+        </p>
+        <p className="shrink-0 text-xs font-semibold">
           {index + 1} / {wallpapers.length}
         </p>
       </div>
-    </div>
+    </dialog>
   )
 }

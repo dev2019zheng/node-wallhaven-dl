@@ -1,124 +1,124 @@
-import { Download, Images, Keyboard, Search, Settings } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-
-import { ThemeToggle } from "@/components/theme-toggle";
+import { Download, Keyboard, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, type Ref } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useUiShellStore } from "@/features/shell/ui-shell-store";
-import { cn } from "@/lib/utils";
+import { navigationItems } from "./sidebar";
+import { ThemeToggle } from "./theme-toggle";
+import { ViewSwitch } from "./view-switch";
 
-type ChromeCommand = {
-  label: string;
-  to: string;
-  icon: LucideIcon;
+type ToolbarProps = {
+  toolbarRef: Ref<HTMLDivElement>;
+  filtersOpen: boolean;
+  onFilters: () => void;
 };
 
-const quickNavigationCommands: ChromeCommand[] = [
-  { label: "Search", to: "/search", icon: Search },
-  { label: "Downloads", to: "/downloads", icon: Download },
-  { label: "Gallery", to: "/gallery", icon: Images },
-  { label: "Settings", to: "/settings", icon: Settings },
-];
-
-export function MacWindowChrome() {
-  const location = useLocation();
+export function MacWindowChrome({ toolbarRef, filtersOpen, onFilters }: ToolbarProps) {
+  const { pathname } = useLocation();
   const navigate = useNavigate();
-  const quickNavigationRef = useRef<HTMLDivElement | null>(null);
-  const activeShellPanel = useUiShellStore((state) => state.activeShellPanel);
-  const setActiveShellPanel = useUiShellStore((state) => state.setActiveShellPanel);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const open = useUiShellStore((s) => s.activeShellPanel === "quick-navigation");
+  const setPanel = useUiShellStore((s) => s.setActiveShellPanel);
+  const count = useUiShellStore((s) => s.downloadSummary.activeCount);
 
   useEffect(() => {
-    if (activeShellPanel !== "quick-navigation") {
-      return;
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+    function outside(event: MouseEvent) {
+      if (!menu.current?.contains(event.target as Node)) setPanel(null);
     }
-
-    const closeQuickNavigation = () => {
-      setActiveShellPanel(null);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
+    function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        closeQuickNavigation();
+        setPanel(null);
+        trigger.current?.focus();
       }
-    };
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target;
-
-      if (
-        target instanceof Node &&
-        quickNavigationRef.current &&
-        !quickNavigationRef.current.contains(target)
-      ) {
-        closeQuickNavigation();
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const items = Array.from(menu.current!.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+        const index = items.indexOf(document.activeElement as HTMLElement);
+        items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
       }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handlePointerDown);
-
+    }
+    document.addEventListener("mousedown", outside);
+    window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("mousedown", outside);
+      window.removeEventListener("keydown", onKey);
     };
-  }, [activeShellPanel, setActiveShellPanel]);
-
-  const toggleQuickNavigation = () => {
-    setActiveShellPanel(activeShellPanel === "quick-navigation" ? null : "quick-navigation");
-  };
-
-  const runCommand = (to: string) => {
-    navigate(to);
-    setActiveShellPanel(null);
-  };
+  }, [open, setPanel]);
 
   return (
     <header aria-label="top bar" className="wh-window-chrome">
-      <div aria-hidden="true" />
-
-      <div className="relative flex items-center gap-2" ref={quickNavigationRef}>
+      <div className="wh-search-slot" ref={toolbarRef} />
+      <div className="flex flex-wrap items-center gap-2">
         <button
-          aria-expanded={activeShellPanel === "quick-navigation"}
-          aria-label="Quick navigation"
-          className="wh-chrome-button"
-          onClick={toggleQuickNavigation}
           type="button"
+          className="wh-icon-button"
+          title="Search filters"
+          aria-label="Search filters"
+          aria-controls="search-filters"
+          aria-expanded={filtersOpen}
+          onClick={onFilters}
         >
-          <Keyboard className="h-4 w-4" />
+          <SlidersHorizontal />
         </button>
-        <div className="max-[640px]:hidden">
-          <ThemeToggle />
-        </div>
-
-        {activeShellPanel ? (
-          <div
-            aria-label="Quick navigation commands"
-            className="absolute right-0 top-[calc(100%+10px)] z-40 w-[min(18rem,calc(100vw-1.5rem))] rounded-[18px] border border-border bg-[var(--panel)] p-2 shadow-[var(--panel-shadow)]"
-            role="menu"
+        {(pathname === "/gallery" || pathname === "/search") && (
+          <ViewSwitch gallery={pathname === "/gallery"} />
+        )}
+        <Link
+          to="/downloads"
+          className="wh-icon-button relative"
+          title="Download queue"
+          aria-label={`Download queue, ${count} active`}
+        >
+          <Download />
+          <span className="wh-count" aria-live="polite">
+            {count}
+          </span>
+        </Link>
+        <div
+          className="relative"
+          ref={menu}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setPanel(null);
+          }}
+        >
+          <button
+            ref={trigger}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-label="Quick navigation"
+            title="Quick navigation"
+            className="wh-icon-button"
+            onClick={() => setPanel(open ? null : "quick-navigation")}
           >
-            {quickNavigationCommands.map((command) => {
-              const Icon = command.icon;
-              const isActive = location.pathname === command.to;
-
-              return (
+            <Keyboard />
+          </button>
+          {open && (
+            <div aria-label="Quick navigation commands" className="wh-menu app-panel" role="menu">
+              {navigationItems.map(({ label, to, icon: Icon }, i) => (
                 <button
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "flex h-11 w-full items-center gap-3 rounded-[14px] px-3 text-left text-[13px] font-semibold transition hover:bg-[var(--surface-hover)] hover:text-foreground",
-                    isActive ? "wh-selected-surface text-foreground" : "text-muted-foreground",
-                  )}
-                  key={command.label}
-                  onClick={() => runCommand(command.to)}
+                  key={label}
                   role="menuitem"
-                  type="button"
+                  className="wh-nav"
+                  aria-current={pathname === to ? "page" : undefined}
+                  onClick={() => {
+                    setPanel(null);
+                    navigate(to);
+                    trigger.current?.focus();
+                  }}
                 >
-                  <Icon className="h-4 w-4" />
-                  <span>{command.label}</span>
+                  <Icon />
+                  {label}
+                  <kbd aria-hidden="true" className="ml-auto text-xs">
+                    Ctrl / ⌘ {i + 1}
+                  </kbd>
                 </button>
-              );
-            })}
-          </div>
-        ) : null}
+              ))}
+            </div>
+          )}
+        </div>
+        <ThemeToggle />
       </div>
     </header>
   );

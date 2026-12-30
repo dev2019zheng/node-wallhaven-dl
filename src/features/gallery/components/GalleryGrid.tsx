@@ -1,7 +1,6 @@
 import { useState } from "react"
 
 import type { GalleryView } from "@/features/shell/ui-shell-store"
-import { cn } from "@/lib/utils"
 
 import { GalleryCard, type GalleryCardItem } from "./GalleryCard"
 import { GalleryPreviewLightbox } from "./GalleryPreviewLightbox"
@@ -12,6 +11,9 @@ type GalleryGridProps = {
   items: GalleryGridItem[]
   view: GalleryView
   selectedWallpaperId?: string | null
+  disabled?: boolean
+  onDownload?: (item: GalleryGridItem) => void
+  onDetails?: (item: GalleryGridItem) => void
   onSelect?: (item: GalleryGridItem) => void
   onTag?: (item: GalleryGridItem) => void
   onToggleFavorite?: (item: GalleryGridItem) => void
@@ -21,6 +23,9 @@ export function GalleryGrid({
   items,
   view,
   selectedWallpaperId,
+  disabled,
+  onDownload,
+  onDetails,
   onSelect,
   onTag,
   onToggleFavorite,
@@ -42,16 +47,11 @@ export function GalleryGrid({
 
   return (
     <>
-      <div
-        className={cn(
-          view === "grid"
-            ? "wh-dense-bento grid max-h-[calc(100vh-418px)] min-h-[282px] grid-cols-1 gap-x-4 gap-y-[18px] overflow-y-auto pr-1 sm:grid-cols-2 min-[1400px]:grid-cols-3"
-            : "max-h-[calc(100vh-418px)] min-h-[282px] space-y-4 overflow-y-auto pr-1",
-        )}
-        style={view === "grid" ? { contentVisibility: "auto", containIntrinsicSize: "716px 420px" } : undefined}
-      >
+      <div className={view === "grid" ? "wh-grid" : "wh-list"}>
         {items.map((item, index) => (
           <GalleryCard
+            disabled={disabled}
+            onDownload={() => onDownload?.(item)}
             isSelected={item.wallpaperId === selectedWallpaperId}
             item={item}
             key={item.wallpaperId}
@@ -60,7 +60,7 @@ export function GalleryGrid({
               openPreview(index)
             }}
             onSelect={() => {
-              onSelect?.(item)
+              onDetails?.(item)
             }}
             onTag={() => {
               onTag?.(item)

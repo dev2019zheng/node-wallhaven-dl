@@ -1,15 +1,17 @@
-import {
+import { settings as repository } from "@/infrastructure/repositories"
+
+const {
   defaultSettingsPreferences,
-  diagnoseWallhavenAccess as diagnoseWallhavenAccessInRepository,
+  diagnoseWallhavenAccess: diagnoseWallhavenAccessInRepository,
   loadDownloadDirectorySettings,
   loadNetworkProxySettings,
   loadStoredWallhavenKey,
-  loadUserPreferences as loadUserPreferencesFromRepository,
+  loadUserPreferences: loadUserPreferencesFromRepository,
   saveDownloadDirectorySettings,
   saveNetworkProxySettings,
   saveStoredWallhavenKey,
   saveUserPreferences,
-} from "@/infrastructure/tauri/settings-repository";
+} = repository
 
 import type {
   DownloadDirectorySettings,
@@ -80,10 +82,11 @@ export async function loadSettings(): Promise<SettingsSnapshot> {
     downloadDirectory = createPreviewDownloadDirectory();
   }
 
+  const load = downloadDirectory.managedByBrowser ? <T>(loader: () => Promise<T>) => loader() : loadOptionalSetting;
   const [wallhavenKey, networkProxy, preferences] = await Promise.all([
-    loadOptionalSetting(loadStoredWallhavenKey, ""),
-    loadOptionalSetting(loadNetworkProxySettings, null),
-    loadOptionalSetting(loadUserPreferencesFromRepository, defaultSettingsPreferences),
+    load(loadStoredWallhavenKey, ""),
+    load(loadNetworkProxySettings, null),
+    load(loadUserPreferencesFromRepository, defaultSettingsPreferences),
   ]);
 
   return {

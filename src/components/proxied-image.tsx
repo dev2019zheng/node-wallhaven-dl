@@ -1,16 +1,16 @@
 import type { ImgHTMLAttributes, SyntheticEvent } from "react"
 import { useEffect, useState } from "react"
 
-import { loadRemoteImageObjectUrl } from "@/infrastructure/tauri/media-repository"
+import { media } from "@/infrastructure/repositories"
 
 type ProxiedImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
   src: string
 }
 
 const imagePlaceholderSrc =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'%3E%3Crect width='16' height='9' fill='%23101b2a'/%3E%3C/svg%3E"
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 9'%3E%3C/svg%3E"
 
-export function ProxiedImage({ src, alt, onError, ...props }: ProxiedImageProps) {
+export function ProxiedImage({ src, alt, onError, onLoad, ...props }: ProxiedImageProps) {
   const [resolvedSrc, setResolvedSrc] = useState(imagePlaceholderSrc)
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading")
 
@@ -20,13 +20,12 @@ export function ProxiedImage({ src, alt, onError, ...props }: ProxiedImageProps)
 
     setResolvedSrc(imagePlaceholderSrc)
     setLoadState("loading")
-    loadRemoteImageObjectUrl(src)
+    media.loadRemoteImageObjectUrl(src)
       .then((nextObjectUrl) => {
         objectUrl = nextObjectUrl
         if (isActive) {
           setResolvedSrc(nextObjectUrl)
-          setLoadState("loaded")
-        } else {
+        } else if (nextObjectUrl.startsWith("blob:")) {
           URL.revokeObjectURL(nextObjectUrl)
         }
       })
@@ -39,7 +38,7 @@ export function ProxiedImage({ src, alt, onError, ...props }: ProxiedImageProps)
 
     return () => {
       isActive = false
-      if (objectUrl) {
+      if (objectUrl?.startsWith("blob:")) {
         URL.revokeObjectURL(objectUrl)
       }
     }
@@ -55,12 +54,22 @@ export function ProxiedImage({ src, alt, onError, ...props }: ProxiedImageProps)
   }
 
   return (
-    <img
-      {...props}
-      alt={alt}
-      data-load-state={loadState}
-      onError={handleImageError}
-      src={resolvedSrc}
-    />
+    <>
+      <img
+        {...props}
+        alt={alt}
+        data-load-state={loadState}
+        onLoad={(event) => {
+          if (resolvedSrc === imagePlaceholderSrc) return
+          setLoadState("loaded")
+          onLoad?.(event)
+        }}
+        onError={handleImageError}
+        src={resolvedSrc}
+      />
+      {loadState === "error" && (
+        <span className="absolute inset-0 grid place-items-center text-xs">Image unavailable</span>
+      )}
+    </>
   )
 }

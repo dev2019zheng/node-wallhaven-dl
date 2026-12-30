@@ -1,3 +1,4 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
 vi.mock("yet-another-react-lightbox", () => ({
   default: ({ open, index, slides }: { open: boolean; index: number; slides: Array<{ src: string }> }) =>
     open ? <div data-testid="lightbox">{slides[index]?.src}</div> : null,
@@ -115,5 +116,19 @@ describe("SearchResultGrid", () => {
     fireEvent.mouseDown(screen.getByTestId("lightbox-image-backdrop"));
 
     expect(screen.queryByRole("dialog", { name: /Preview wallpaper kxpkmm/i })).not.toBeInTheDocument();
+  });
+
+  it("navigates preview slides by keyboard and restores focus to the invoking card", async () => {
+    vi.mocked(loadRemoteImageObjectUrl).mockResolvedValue("blob://proxied-thumbnail");
+    render(<SearchResultGrid wallpapers={[wallpapers[0], { ...wallpapers[0], id: "second" }]} />);
+    const user = userEvent.setup();
+    const preview = screen.getByRole("button", { name: "Preview wallpaper kxpkmm" });
+    await user.click(preview);
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("dialog", { name: "Preview wallpaper second" })).toBeInTheDocument();
+    await user.keyboard("{ArrowLeft}");
+    expect(screen.getByRole("dialog", { name: "Preview wallpaper kxpkmm" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(preview).toHaveFocus();
   });
 });

@@ -4,9 +4,7 @@ import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener"
 export const DESKTOP_RUNTIME_UNAVAILABLE_MESSAGE =
   "This action needs the Tauri desktop runtime and is unavailable in the web preview."
 
-export function isNativeShellAvailable(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
-}
+export { isTauri as isNativeShellAvailable } from "../runtime"
 
 export async function chooseDirectory(
   defaultPath?: string | null,

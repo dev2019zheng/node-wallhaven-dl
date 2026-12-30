@@ -1,3 +1,4 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
 vi.mock("@/infrastructure/tauri/media-repository", () => ({
   loadRemoteImageObjectUrl: vi.fn(),
 }));

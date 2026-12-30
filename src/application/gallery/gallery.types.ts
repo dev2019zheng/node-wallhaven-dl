@@ -4,6 +4,7 @@ export type GalleryListRequest = {
 }
 
 export type SetGalleryFavoriteInput = {
+  wallpaper?: import("../downloads/downloads.types").DownloadWallpaperInput
   wallpaperId: string
   isFavorite: boolean
 }
@@ -22,6 +23,8 @@ export type DeleteGalleryItemResult = {
 }
 
 export type GalleryItem = {
+  metadata?: import("../downloads/downloads.types").WallpaperMetadata
+  downloaded?: boolean
   wallpaperId: string
   sourceUrl: string
   fileName: string

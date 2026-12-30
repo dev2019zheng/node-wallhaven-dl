@@ -1,68 +1,41 @@
 import { Moon, Sun } from "lucide-react";
-import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
-
-import { themeAccentOptions, useThemeAccent } from "@/components/theme-accent-provider";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { themeAccentOptions, useThemeAccent } from "./theme-accent-provider";
 
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
-  const { accent, isMounted: isAccentMounted, setAccent } = useThemeAccent();
-  const [isThemeMounted, setIsThemeMounted] = useState(false);
-
-  useEffect(() => {
-    setIsThemeMounted(true);
-  }, []);
-
-  if (!isThemeMounted || !isAccentMounted) {
-    return (
-      <div className="theme-control-shell h-11 w-[11.75rem] animate-pulse" />
-    );
-  }
-
-  const isDarkTheme = resolvedTheme !== "light";
-
+  const dark = resolvedTheme !== "light";
+  const label = dark ? "Switch to light theme" : "Switch to dark theme";
   return (
-    <div className="theme-control-shell">
-      <Button
-        aria-label={isDarkTheme ? "Switch to light theme" : "Switch to dark theme"}
-        className="h-8 rounded-full px-4 shadow-none"
-        onClick={() => setTheme(isDarkTheme ? "light" : "dark")}
-        size="sm"
-        type="button"
-        variant="outline"
-      >
-        {isDarkTheme ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        <span className="theme-mode-label">{isDarkTheme ? "Light" : "Dark"}</span>
-      </Button>
+    <button
+      aria-label={label}
+      title={label}
+      className="wh-icon-button"
+      onClick={() => setTheme(dark ? "light" : "dark")}
+      type="button"
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  );
+}
 
-      <div className="theme-accent-divider h-5 w-px bg-border max-[640px]:hidden" />
-
-      <div aria-label="Accent theme" className="theme-accent-group flex items-center gap-1 max-[640px]:hidden" role="radiogroup">
-        {themeAccentOptions.map((option) => {
-          const isActive = option.value === accent;
-
-          return (
-            <button
-              aria-checked={isActive}
-              aria-label={`Use ${option.label} accent`}
-              className={cn("theme-accent-option", isActive ? "shadow-[0_0_0_1px_var(--control-selected-border)]" : "")}
-              data-active={isActive}
-              key={option.value}
-              onClick={() => setAccent(option.value)}
-              role="radio"
-              type="button"
-            >
-              <span
-                aria-hidden="true"
-                className="h-3.5 w-3.5 rounded-full"
-                style={{ backgroundColor: option.color }}
-              />
-            </button>
-          );
-        })}
-      </div>
-    </div>
+export function AccentPicker() {
+  const { accent, setAccent } = useThemeAccent();
+  return (
+    <fieldset className="flex flex-wrap gap-3">
+      <legend className="mb-2 font-medium">Accent color</legend>
+      {themeAccentOptions.map(({ value, label }) => (
+        <label key={value} className="inline-flex items-center gap-2">
+          <input
+            name="accent"
+            type="radio"
+            checked={value === accent}
+            aria-label={`Use ${label} accent`}
+            onChange={() => setAccent(value)}
+          />
+          {label}
+        </label>
+      ))}
+    </fieldset>
   );
 }

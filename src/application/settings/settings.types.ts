@@ -1,4 +1,5 @@
 export type DownloadDirectorySettings = {
+  managedByBrowser?: boolean;
   customDirectoryPath: string;
   effectiveDirectoryPath: string;
   defaultDirectoryPath: string;

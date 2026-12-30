@@ -1,3 +1,4 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
 const { deleteGalleryItem, listGalleryItems, setGalleryFavorite, updateGalleryTags } = vi.hoisted(() => ({
   deleteGalleryItem: vi.fn(),
   listGalleryItems: vi.fn(),

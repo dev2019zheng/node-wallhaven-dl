@@ -5,7 +5,15 @@ export type DownloadTaskStatus =
   | "failed"
   | "skipped_existing"
 
+export type WallpaperMetadata = {
+  resolution: string
+  thumbnailUrl: string
+  totalBytes: number
+}
+
 export type DownloadRecord = {
+  metadata?: WallpaperMetadata
+  createdAt?: string
   id: string
   wallpaperId: string
   sourceUrl?: string
@@ -24,6 +32,7 @@ export type DownloadListItem = DownloadRecord & {
 }
 
 export type DownloadWallpaperInput = {
+  metadata?: WallpaperMetadata
   wallpaperId: string
   imageUrl: string
   fileName: string

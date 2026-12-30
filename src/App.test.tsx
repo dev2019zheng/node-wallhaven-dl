@@ -1,3 +1,5 @@
+import { searchWallpapers } from "@/application/search/search-service";
+vi.mock("@/application/search/search-service", () => ({ searchWallpapers: vi.fn() }));
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -121,5 +123,42 @@ describe("App routing", () => {
 
     expect(await screen.findByRole("heading", { name: "Downloads" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/downloads");
+  });
+
+  it("keeps filters, view and scroll while routing and submits the global search from Settings", async () => {
+    vi.mocked(searchWallpapers).mockResolvedValue({
+      data: [], meta: { currentPage: 1, lastPage: 0, perPage: "24", total: 0, query: "lake", seed: null },
+    });
+    render(<ThemeProvider><ThemeAccentProvider><App /></ThemeAccentProvider></ThemeProvider>);
+    const user = userEvent.setup();
+    const toolbar = await screen.findByRole("banner");
+    const input = within(toolbar).getByRole("searchbox");
+    await user.selectOptions(screen.getByLabelText(/Category/), "anime");
+    await user.click(within(toolbar).getByRole("button", { name: "List view" }));
+    const search = screen.getByRole("main");
+    search.scrollTop = 320;
+    await user.keyboard("{Control>}2{/Control}");
+    expect(await screen.findByRole("heading", { name: "Downloads" })).toBeInTheDocument();
+    await user.keyboard("{Meta>}3{/Meta}");
+    expect(await screen.findByRole("heading", { name: "Gallery" })).toBeInTheDocument();
+    await user.keyboard("{Control>}1{/Control}");
+    expect(await screen.findByRole("heading", { name: "Search" })).toBeInTheDocument();
+    expect(screen.getByRole("main").scrollTop).toBe(320);
+    expect(screen.getByLabelText(/Category/)).toHaveValue("anime");
+    expect(within(toolbar).getByRole("button", { name: "List view" })).toHaveAttribute("aria-pressed", "true");
+    await user.keyboard("{Control>}4{/Control}");
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    await user.keyboard("/");
+    expect(input).toHaveFocus();
+    await user.keyboard("lake{Enter}");
+    expect(await screen.findByText(/No wallpapers matched/)).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/search");
+    expect(searchWallpapers).toHaveBeenCalledWith(expect.objectContaining({ q: "lake", categories: "anime" }));
+    expect(search.scrollTop).toBe(0);
+    await user.click(within(toolbar).getByRole("button", { name: "Search filters" }));
+    expect(screen.queryByRole("region", { name: "Search filters" })).not.toBeInTheDocument();
+    await user.keyboard("/");
+    await user.keyboard("a/b");
+    expect(input).toHaveValue("a/b");
   });
 });

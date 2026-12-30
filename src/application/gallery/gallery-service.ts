@@ -1,9 +1,11 @@
-import {
-  deleteGalleryItem as deleteGalleryItemInRepository,
-  listGalleryItems as listGalleryItemsInRepository,
-  setGalleryFavorite as setGalleryFavoriteInRepository,
-  updateGalleryTags as updateGalleryTagsInRepository,
-} from "@/infrastructure/tauri/gallery-repository"
+import { gallery as repository } from "@/infrastructure/repositories"
+
+const {
+  deleteGalleryItem: deleteGalleryItemInRepository,
+  listGalleryItems: listGalleryItemsInRepository,
+  setGalleryFavorite: setGalleryFavoriteInRepository,
+  updateGalleryTags: updateGalleryTagsInRepository,
+} = repository
 
 import type {
   DeleteGalleryItemInput,

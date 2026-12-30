@@ -396,11 +396,36 @@ describe("SettingsPage", () => {
     render(<SettingsPage />);
 
     expect(
-      await screen.findByText(/Cannot read properties of undefined \(reading 'invoke'\)/i),
+      await screen.findByText(/Open Wallhaven Desktop/i),
     ).toBeInTheDocument();
     expect(screen.getByText("Storage unavailable")).toBeInTheDocument();
     expect(screen.getByText("Settings unavailable")).toBeInTheDocument();
     expect(screen.getByText("Settings failed to load, so storage summary is unavailable.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Save settings/i })).toBeDisabled();
+  });
+
+  it("requires confirmation before saving an empty replacement for the stored key", async () => {
+    render(<><SettingsPage /><ConfirmDialog /></>);
+    const user = userEvent.setup();
+    const input = await screen.findByLabelText("API Key");
+    await user.clear(input);
+    const save = screen.getByRole("button", { name: "Save settings" });
+    await user.click(save);
+    expect(await screen.findByRole("dialog", { name: "Clear API key?" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(saveSettings).not.toHaveBeenCalled();
+    expect(save).toHaveFocus();
+    await user.click(save);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ wallhavenKey: "" })));
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a failed initial load", async () => {
+    vi.mocked(loadSettings).mockRejectedValueOnce(new Error("Storage offline"));
+    render(<SettingsPage />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Settings loaded")).toBeInTheDocument();
+    expect(screen.getByLabelText("API Key")).toHaveValue("existing-key");
   });
 });

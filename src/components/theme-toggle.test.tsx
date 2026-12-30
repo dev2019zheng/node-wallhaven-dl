@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import { ThemeAccentProvider } from "./theme-accent-provider";
 import { ThemeProvider } from "./theme-provider";
-import { ThemeToggle } from "./theme-toggle";
+import { AccentPicker, ThemeToggle } from "./theme-toggle";
 
 describe("ThemeToggle", () => {
   beforeEach(() => {
@@ -29,7 +29,7 @@ describe("ThemeToggle", () => {
     render(
       <ThemeProvider>
         <ThemeAccentProvider>
-          <ThemeToggle />
+          <ThemeToggle /><AccentPicker />
         </ThemeAccentProvider>
       </ThemeProvider>,
     );

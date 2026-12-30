@@ -1,19 +1,15 @@
+import { Images } from "lucide-react";
 import type { ReactNode } from "react";
 
-type EmptyStateProps = {
-  title: string;
-  description?: string;
-  action?: ReactNode;
-};
+type EmptyStateProps = { title: string; description?: string; action?: ReactNode };
 
 export function EmptyState({ title, description, action }: EmptyStateProps) {
   return (
-    <div className="rounded-2xl border border-dashed border-border/80 bg-background/60 px-4 py-6 text-sm text-muted-foreground">
-      <div className="space-y-2">
-        <p className="font-medium text-foreground">{title}</p>
-        {description ? <p className="leading-6">{description}</p> : null}
-        {action ? <div className="pt-2">{action}</div> : null}
-      </div>
+    <div className="flex min-h-60 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+      <Images className="size-8 text-muted-foreground" aria-hidden="true" />
+      <p className="font-medium">{title}</p>
+      {description && <p className="text-muted-foreground">{description}</p>}
+      {action}
     </div>
   );
 }

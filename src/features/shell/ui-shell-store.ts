@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
-export type GalleryView = "grid" | "list";
+export type ImageView = "grid" | "list";
+export type GalleryView = ImageView;
 export type GalleryCollectionShortcut = "Favorites" | "4K Ultra" | "Nature" | "Anime" | "Space";
 export type ShellPanel = "quick-navigation";
 
@@ -35,7 +36,12 @@ export type GalleryCollectionRequest = {
 export const MAX_VISIBLE_TOASTS = 4;
 
 type UiShellState = {
+  confirmFailedTaskRemoval?: boolean;
   selectedSearchIds: string[];
+  searchView: ImageView;
+  setSearchView: (view: ImageView) => void;
+  archiveRevision: number;
+  invalidateArchive: () => void;
   galleryView: GalleryView;
   galleryCollectionRequest: GalleryCollectionRequest | null;
   activeGalleryCollectionShortcut: GalleryCollectionShortcut | null;
@@ -63,6 +69,10 @@ export const defaultDownloadSummary: DownloadSummary = {
 
 export const useUiShellStore = create<UiShellState>((set) => ({
   selectedSearchIds: [],
+  searchView: "grid",
+  setSearchView: (searchView) => set({ searchView }),
+  archiveRevision: 0,
+  invalidateArchive: () => set(s => ({ archiveRevision: s.archiveRevision + 1 })),
   galleryView: "grid",
   galleryCollectionRequest: null,
   activeGalleryCollectionShortcut: null,

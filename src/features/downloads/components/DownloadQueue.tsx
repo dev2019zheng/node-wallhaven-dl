@@ -46,11 +46,20 @@ export function DownloadQueue({
   }
 
   if (downloads.length === 0) {
-    return <EmptyState title={getEmptyStateCopy(filter)} />
+    return (
+      <EmptyState
+        title={getEmptyStateCopy(filter)}
+        action={
+          <a className="text-primary" href="#/search">
+            Search wallpapers
+          </a>
+        }
+      />
+    )
   }
 
   return (
-    <div className="max-h-[548px] space-y-[18px] overflow-y-auto pr-1">
+    <div className="min-w-0">
       {downloads.map((download) => (
         <DownloadTaskCard
           canUseNativeShell={canUseNativeShell}

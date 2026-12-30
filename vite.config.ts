@@ -3,9 +3,10 @@ import path from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
+import { wallhavenRelay } from "./wallhaven-relay";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), wallhavenRelay],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

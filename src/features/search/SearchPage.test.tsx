@@ -1,3 +1,6 @@
+vi.mock("@/infrastructure/runtime", () => ({ isTauri: () => true }))
+import { setGalleryFavorite } from "@/application/gallery/gallery-service"
+vi.mock("@/application/gallery/gallery-service", () => ({ setGalleryFavorite: vi.fn() }))
 const { downloadWallpaper, writeClipboardText } = vi.hoisted(() => ({
   downloadWallpaper: vi.fn(),
   writeClipboardText: vi.fn(),
@@ -23,6 +26,7 @@ import type { SearchWallpaper, SearchWallpapersResponse } from "@/application/se
 
 import { useUiShellStore } from "@/features/shell/ui-shell-store"
 
+import { ToastProvider } from "@/components/toast-provider"
 import { SearchPage } from "./SearchPage"
 import {
   clearSearchPageSessionSnapshot,
@@ -183,7 +187,7 @@ describe("SearchPage", () => {
     vi.resetAllMocks()
     writeClipboardText.mockResolvedValue(undefined)
     clearSearchPageSessionSnapshot()
-    useUiShellStore.setState({ selectedSearchIds: [] })
+    useUiShellStore.setState({ selectedSearchIds: [], toasts: [] })
   })
 
   it("reveals toplist controls and submits structured filters", async () => {
@@ -191,21 +195,21 @@ describe("SearchPage", () => {
 
     render(<SearchPage />)
 
-    expect(screen.queryByLabelText(/热榜范围/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Toplist range/i)).not.toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText(/排序/i), "toplist")
-    await user.selectOptions(screen.getByLabelText(/分类/i), "ga")
-    await user.selectOptions(screen.getByLabelText(/纯净度/i), "ws")
-    await user.type(screen.getByLabelText(/关键词/i), "aurora")
+    await user.selectOptions(screen.getByLabelText(/Sorting/i), "toplist")
+    await user.selectOptions(screen.getByLabelText(/Category/i), "ga")
+    await user.selectOptions(screen.getByLabelText(/Purity/i), "ws")
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "aurora")
 
-    const pageInput = screen.getByLabelText(/起始页/i)
+    const pageInput = screen.getByLabelText(/Start page/i)
     await user.clear(pageInput)
     await user.type(pageInput, "2")
 
-    expect(screen.getByLabelText(/热榜范围/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Toplist range/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await waitFor(() => {
       expect(searchWallpapers).toHaveBeenCalledWith({
@@ -230,10 +234,10 @@ describe("SearchPage", () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: /Use Toplist/i }))
 
-    expect(screen.getByLabelText(/排序/i)).toHaveValue("toplist")
-    expect(screen.getByLabelText(/热榜范围/i)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Sorting/i)).toHaveValue("toplist")
+    expect(screen.getByLabelText(/Toplist range/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await waitFor(() => {
       expect(searchWallpapers).toHaveBeenCalledWith(
@@ -253,12 +257,12 @@ describe("SearchPage", () => {
     expect(screen.getByText("Ready to search")).toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(
       await screen.findByRole("region", { name: /search filters/i }),
     ).toBeInTheDocument()
-    expect(screen.getByText("Results loaded")).toBeInTheDocument()
+    expect(screen.getByText("210 results · Page 1 of 9")).toBeInTheDocument()
     expect(screen.getByRole("region", { name: /search results/i })).toBeInTheDocument()
     expect(screen.getByText("1966x3000")).toBeInTheDocument()
     expect(screen.getByText(/0.66 · anime/i)).toBeInTheDocument()
@@ -280,7 +284,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(await screen.findByText(/No wallpapers matched the current filters/i)).toBeInTheDocument()
   })
@@ -291,7 +295,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("503 Service Unavailable")
     expect(screen.getByText("Search error")).toBeInTheDocument()
@@ -308,10 +312,10 @@ describe("SearchPage", () => {
         }),
     )
 
-    render(<SearchPage />)
+    render(<><SearchPage /><ToastProvider /></>)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     const downloadButton = await screen.findByRole("button", {
       name: /Download wallpaper kxpkmm/i,
@@ -326,7 +330,7 @@ describe("SearchPage", () => {
       purity: "sfw",
       category: "anime",
     })
-    expect(screen.getByText(/请前往 Downloads 查看进度/i)).toBeInTheDocument()
+    expect(screen.getByText(/Queued wallhaven-kxpkmm.jpg/i)).toBeInTheDocument()
     expect(downloadButton).toBeDisabled()
 
     resolveDownload?.({
@@ -351,7 +355,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await user.click(
       await screen.findByRole("checkbox", {
@@ -365,13 +369,13 @@ describe("SearchPage", () => {
       }),
     )
 
-    expect(screen.getByRole("button", { name: /选中项正在下载/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Already downloading/i })).toBeDisabled()
     expect(downloadWallpaper).toHaveBeenCalledTimes(1)
 
     pendingDownload.resolve(createDownloadResult(sampleResponse.data[0]))
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /下载选中/i })).not.toBeDisabled()
+      expect(screen.getByRole("button", { name: /Download selected/i })).not.toBeDisabled()
     })
   })
 
@@ -387,14 +391,14 @@ describe("SearchPage", () => {
       status: "succeeded",
     })
 
-    render(<SearchPage />)
+    render(<><SearchPage /><ToastProvider /></>)
 
     const user = userEvent.setup()
-    const pagesToDownloadInput = screen.getByLabelText(/批量页数/i)
+    const pagesToDownloadInput = screen.getByLabelText(/Batch pages/i)
     await user.clear(pagesToDownloadInput)
     await user.type(pagesToDownloadInput, "2")
-    await user.click(screen.getByRole("button", { name: "搜索" }))
-    await user.click(await findFirstBulkButton(/下载 2 页/i))
+    await user.click(screen.getByRole("button", { name: "Search" }))
+    await user.click(await findFirstBulkButton(/Download 2 pages/i))
 
     await waitFor(() => {
       expect(searchWallpapers).toHaveBeenNthCalledWith(2, {
@@ -422,7 +426,7 @@ describe("SearchPage", () => {
       purity: "sfw",
       category: "anime",
     })
-    expect(await screen.findByText(/Finished downloading 2 张壁纸/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Finished downloading 2 wallpapers/i)).toBeInTheDocument()
   })
 
   it("disables current-query bulk download when draft filters diverge from the submitted search", async () => {
@@ -438,13 +442,13 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
-    await findFirstBulkButton(/下载当前查询/i)
-    expectAnyBulkButtonEnabled(/下载当前查询/i)
+    await user.click(screen.getByRole("button", { name: "Search" }))
+    await findFirstBulkButton(/Download page/i)
+    expectAnyBulkButtonEnabled(/Download page/i)
 
-    await user.type(screen.getByLabelText(/关键词/i), "forest")
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "forest")
 
-    const staleBulkButtons = screen.getAllByRole("button", { name: /重新搜索后批量下载/i })
+    const staleBulkButtons = screen.getAllByRole("button", { name: /Search again to download/i })
     expect(staleBulkButtons.length).toBeGreaterThan(0)
     staleBulkButtons.forEach((button) => {
       expect(button).toBeDisabled()
@@ -479,7 +483,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     const singleDownloadButton = await screen.findByRole("button", {
       name: new RegExp(`Download wallpaper ${singleWallpaper.id}`, "i"),
@@ -488,7 +492,7 @@ describe("SearchPage", () => {
     await user.click(singleDownloadButton)
     expect(singleDownloadButton).toBeDisabled()
 
-    const bulkDownloadButton = await findFirstBulkButton(/下载当前查询/i)
+    const bulkDownloadButton = await findFirstBulkButton(/Download page/i)
     await user.click(bulkDownloadButton)
 
     duplicatedBulkDownload.resolve(createDownloadResult(singleWallpaper))
@@ -527,26 +531,26 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     const selectWallpaperCheckbox = await screen.findByRole("checkbox", {
       name: /Select wallpaper kxpkmm/i,
     })
     await user.click(selectWallpaperCheckbox)
 
-    expect(await screen.findByText(/已选择 1 项/i)).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /下载选中/i })).toBeInTheDocument()
+    expect(await screen.findByText(/1 selected/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Download selected/i })).toBeInTheDocument()
     expect(useUiShellStore.getState().selectedSearchIds).toEqual(["kxpkmm"])
 
-    const queryInput = screen.getByLabelText(/关键词/i)
+    const queryInput = screen.getByLabelText(/Search wallpapers/i)
     await user.clear(queryInput)
     await user.type(queryInput, "forest")
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect((await screen.findAllByText(/1966x3000/i)).length).toBeGreaterThan(0)
-    expect(screen.queryByText(/已选择 1 项/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 selected/i)).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("button", { name: /下载选中/i }),
+      screen.queryByRole("button", { name: /Download selected/i }),
     ).not.toBeInTheDocument()
     expect(useUiShellStore.getState().selectedSearchIds).toEqual([])
   })
@@ -574,8 +578,8 @@ describe("SearchPage", () => {
     await waitFor(() => {
       expect(useUiShellStore.getState().selectedSearchIds).toEqual(["kxpkmm"])
     })
-    expect(screen.getByRole("button", { name: /下载选中/i })).toBeInTheDocument()
-    expect(screen.getByText(/已选择 1 项/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Download selected/i })).toBeInTheDocument()
+    expect(screen.getByText(/1 selected/i)).toBeInTheDocument()
     expect(screen.getByRole("checkbox", { name: /Select wallpaper kxpkmm/i })).toBeChecked()
   })
 
@@ -587,7 +591,7 @@ describe("SearchPage", () => {
     await waitFor(() => {
       expect(useUiShellStore.getState().selectedSearchIds).toEqual([])
     })
-    expect(screen.queryByRole("button", { name: /清除选择/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Clear selection/i })).not.toBeInTheDocument()
   })
 
   it("downloads the selected wallpapers from the sticky selection bar", async () => {
@@ -597,7 +601,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await user.click(
       await screen.findByRole("checkbox", {
@@ -609,7 +613,7 @@ describe("SearchPage", () => {
         name: /Select wallpaper zz9xwy/i,
       }),
     )
-    await user.click(screen.getByRole("button", { name: /下载选中/i }))
+    await user.click(screen.getByRole("button", { name: /Download selected/i }))
 
     await waitFor(() => {
       expect(downloadWallpaper).toHaveBeenCalledTimes(2)
@@ -634,10 +638,10 @@ describe("SearchPage", () => {
   it("copies selected wallpaper links from the inspector", async () => {
     vi.mocked(searchWallpapers).mockResolvedValue(multiWallpaperResponse)
 
-    render(<SearchPage />)
+    render(<><SearchPage /><ToastProvider /></>)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await user.click(
       await screen.findByRole("checkbox", {
@@ -656,7 +660,7 @@ describe("SearchPage", () => {
         "https://whvn.cc/kxpkmm\nhttps://whvn.cc/zz9xwy",
       )
     })
-    expect(await screen.findByText(/Copied 2 张壁纸 Wallhaven links/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Copied 2 Wallhaven links/i)).toBeInTheDocument()
   })
 
   it("shows only real wallpaper metadata in the inspector", async () => {
@@ -665,7 +669,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
     await user.click(
       await screen.findByRole("checkbox", {
         name: /Select wallpaper kxpkmm/i,
@@ -707,7 +711,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
     await user.click(
       await screen.findByRole("checkbox", {
         name: new RegExp(`Select wallpaper ${singleWallpaper.id}`, "i"),
@@ -728,7 +732,7 @@ describe("SearchPage", () => {
       expect(downloadWallpaper).toHaveBeenCalledTimes(1)
     })
 
-    await user.click(screen.getByRole("button", { name: /下载选中/i }))
+    await user.click(screen.getByRole("button", { name: /Download selected/i }))
 
     await waitFor(() => {
       expect(downloadWallpaper).toHaveBeenCalledTimes(2)
@@ -784,19 +788,19 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
     await user.click(
       await screen.findByRole("checkbox", {
         name: new RegExp(`Select wallpaper ${selectedWallpaper.id}`, "i"),
       }),
     )
-    await user.click(screen.getByRole("button", { name: /下载选中/i }))
+    await user.click(screen.getByRole("button", { name: /Download selected/i }))
 
     await waitFor(() => {
       expect(downloadWallpaper).toHaveBeenCalledTimes(1)
     })
 
-    await user.click(await findFirstBulkButton(/下载当前查询/i))
+    await user.click(await findFirstBulkButton(/Download page/i))
 
     await waitFor(() => {
       expect(downloadWallpaper).toHaveBeenCalledTimes(2)
@@ -815,7 +819,7 @@ describe("SearchPage", () => {
     selectedDownload.resolve(createDownloadResult(selectedWallpaper))
 
     await waitFor(() => {
-      expectAnyBulkButtonEnabled(/下载当前查询/i)
+      expectAnyBulkButtonEnabled(/Download page/i)
     })
   })
 
@@ -835,7 +839,7 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     const selectedCheckbox = await screen.findByRole("checkbox", {
       name: new RegExp(`Select wallpaper ${selectedWallpaper.id}`, "i"),
@@ -845,17 +849,17 @@ describe("SearchPage", () => {
     })
 
     await user.click(selectedCheckbox)
-    await user.click(screen.getByRole("button", { name: /下载选中/i }))
+    await user.click(screen.getByRole("button", { name: /Download selected/i }))
 
-    expect(screen.getByRole("button", { name: /下载选中中.../i })).toBeDisabled()
-    expect(screen.getByRole("button", { name: /清除选择/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Downloading selection/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Clear selection/i })).toBeDisabled()
     expect(selectedCheckbox).toBeDisabled()
     expect(otherCheckbox).toBeDisabled()
 
     selectedDownload.resolve(createDownloadResult(selectedWallpaper))
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /清除选择/i })).not.toBeDisabled()
+      expect(screen.getByRole("button", { name: /Clear selection/i })).not.toBeDisabled()
     })
   })
 
@@ -881,8 +885,8 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "搜索" }))
-    await user.click(await findFirstBulkButton(/下载当前查询/i))
+    await user.click(screen.getByRole("button", { name: "Search" }))
+    await user.click(await findFirstBulkButton(/Download page/i))
 
     const firstChunkWallpaperButton = screen.getByRole("button", {
       name: /Download wallpaper aa11aa/i,
@@ -912,8 +916,8 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.type(screen.getByLabelText(/关键词/i), "x".repeat(201))
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "x".repeat(201))
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Query is unexpectedly long.")
     expect(searchWallpapers).not.toHaveBeenCalled()
@@ -925,18 +929,18 @@ describe("SearchPage", () => {
     const user = userEvent.setup()
     const firstRender = render(<SearchPage />)
 
-    await user.type(screen.getByLabelText(/关键词/i), "aurora")
-    await user.clear(screen.getByLabelText(/批量页数/i))
-    await user.type(screen.getByLabelText(/批量页数/i), "3")
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "aurora")
+    await user.clear(screen.getByLabelText(/Batch pages/i))
+    await user.type(screen.getByLabelText(/Batch pages/i), "3")
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(await screen.findByText(/1966x3000/i)).toBeInTheDocument()
 
     firstRender.unmount()
     render(<SearchPage />)
 
-    expect(screen.getByLabelText(/关键词/i)).toHaveValue("aurora")
-    expect(screen.getByLabelText(/批量页数/i)).toHaveValue(3)
+    expect(screen.getByLabelText(/Search wallpapers/i)).toHaveValue("aurora")
+    expect(screen.getByLabelText(/Batch pages/i)).toHaveValue(3)
     expect(screen.getByText(/1966x3000/i)).toBeInTheDocument()
     expect(searchWallpapers).toHaveBeenCalledTimes(1)
   })
@@ -947,9 +951,9 @@ describe("SearchPage", () => {
     render(<SearchPage />)
 
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText(/分辨率/i), "3840x2160")
-    await user.selectOptions(screen.getByLabelText(/宽高比/i), "21x9")
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.selectOptions(screen.getByLabelText(/Resolution/i), "3840x2160")
+    await user.selectOptions(screen.getByLabelText(/Aspect ratio/i), "21x9")
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     await waitFor(() => {
       expect(searchWallpapers).toHaveBeenCalledWith({
@@ -970,25 +974,38 @@ describe("SearchPage", () => {
     const user = userEvent.setup()
     const firstRender = render(<SearchPage />)
 
-    await user.type(screen.getByLabelText(/关键词/i), "aurora")
-    await user.click(screen.getByRole("button", { name: "搜索" }))
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "aurora")
+    await user.click(screen.getByRole("button", { name: "Search" }))
 
     expect(await screen.findByText(/1966x3000/i)).toBeInTheDocument()
-    expect(screen.getAllByRole("button", { name: /下载当前查询/i }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole("button", { name: /Download page/i }).length).toBeGreaterThan(0)
 
-    await user.clear(screen.getByLabelText(/关键词/i))
-    await user.type(screen.getByLabelText(/关键词/i), "forest")
+    await user.clear(screen.getByLabelText(/Search wallpapers/i))
+    await user.type(screen.getByLabelText(/Search wallpapers/i), "forest")
 
     firstRender.unmount()
     render(<SearchPage />)
 
-    expect(screen.getByLabelText(/关键词/i)).toHaveValue("forest")
+    expect(screen.getByLabelText(/Search wallpapers/i)).toHaveValue("forest")
     expect(screen.queryByText(/1966x3000/i)).not.toBeInTheDocument()
     const enabledCurrentQueryButtons = screen
-      .queryAllByRole("button", { name: /下载当前查询/i })
+      .queryAllByRole("button", { name: /Download page/i })
       .filter((button) => !button.hasAttribute("disabled"))
     expect(enabledCurrentQueryButtons).toHaveLength(0)
     expect(screen.getAllByText(/Start with a query/i).length).toBeGreaterThan(0)
     expect(searchWallpapers).toHaveBeenCalledTimes(1)
+  })
+
+  it("only favorites an archived wallpaper after its download succeeds", async () => {
+    vi.mocked(searchWallpapers).mockResolvedValue(sampleResponse)
+    const pending = createDeferred<ReturnType<typeof createDownloadResult>>()
+    downloadWallpaper.mockReturnValue(pending.promise)
+    const user = userEvent.setup()
+    render(<SearchPage />)
+    await user.click(screen.getByRole("button", { name: "Search" }))
+    await user.click(await screen.findByRole("button", { name: "Download and favorite wallpaper kxpkmm" }))
+    expect(setGalleryFavorite).not.toHaveBeenCalled()
+    pending.resolve(createDownloadResult(sampleResponse.data[0]))
+    await waitFor(() => expect(setGalleryFavorite).toHaveBeenCalledWith({ wallpaperId: "kxpkmm", isFavorite: true }))
   })
 })

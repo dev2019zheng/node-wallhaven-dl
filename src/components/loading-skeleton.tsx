@@ -1,17 +1,11 @@
-type LoadingSkeletonProps = {
-  label: string;
-};
-
-export function LoadingSkeleton({ label }: LoadingSkeletonProps) {
+export function LoadingSkeleton({ label, grid = false }: { label: string; grid?: boolean }) {
   return (
-    <div
-      aria-busy="true"
-      className="rounded-2xl border border-border/80 bg-background/70 px-4 py-6 text-sm text-muted-foreground"
-      role="status"
-    >
-      <div className="flex items-center gap-3">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
-        <span>{label}</span>
+    <div aria-busy="true" className="space-y-3 text-muted-foreground" role="status">
+      <span>{label}</span>
+      <div aria-hidden="true" className={grid ? "wh-grid" : "space-y-3"}>
+        {Array.from({ length: grid ? 8 : 3 }, (_, i) => (
+          <div key={i} className={grid ? "wh-skeleton wh-tile" : "wh-skeleton h-16 rounded-lg"} />
+        ))}
       </div>
     </div>
   );

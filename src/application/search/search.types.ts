@@ -8,6 +8,7 @@ export type SearchWallpaperThumbs = {
 };
 
 export type SearchWallpaper = {
+  metadata?: import("../downloads/downloads.types").WallpaperMetadata;
   id: string;
   url: string;
   shortUrl: string;
